@@ -1,0 +1,6 @@
+#!/bin/bash
+# stills of the evening from the real page: night.sh prefix WxH touch
+cd "$(dirname "$0")/.."
+P=$1; W=$2; T=$3
+J="js:window.R=__hiisi.ctx.renderer.render.bind(__hiisi.ctx.renderer);window.OFF=()=>__hiisi.ctx.renderer.render=()=>{};window.ON=()=>__hiisi.ctx.renderer.render=R;OFF();0"
+timeout 560 python3 -u dev/play.py shots/lead/$P $W $T "$J" "js:document.getElementById('ve-night').click()" wait:7000 sim:.5 "js:ON();0" shot:gate "js:OFF();0" enter wait:600 sim:1 "js:__hiisi.P.key('KeyW',true)" sim:22 "js:ON();0" shot:walk "js:OFF();0" sim:30 "js:ON();0" shot:walk2 "js:OFF();0" sim:26 "js:ON();0" shot:in "js:OFF();0" sim:20 "js:__hiisi.P.key('KeyW',false)" sim:2 "js:ON();0" sim:.1 shot:warm "eval:JSON.stringify([__hiisi.E.phase,__hiisi.P.z,__hiisi.P.x,__hiisi.audio.state().seg])" "js:OFF();0" "js:document.getElementById('skip').click()" wait:7000 wait:9000 sim:1 "js:ON();0" sim:.1 shot:hush "js:OFF();0" wait:9000 sim:2 "js:document.getElementById('skip').click()" wait:7000 sim:58 "js:ON();0" sim:.1 shot:dawn "js:OFF();0" sim:50 "js:ON();0" sim:.1 shot:end "js:document.getElementById('e-stay').click();__hiisi.P.x=14;__hiisi.P.z=80;__hiisi.P.yaw=-.7;__hiisi.P.pitch=.02" sim:.2 shot:stay 2>&1 | grep -v FAILED

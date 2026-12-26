@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<title>Hiisi-festivaali</title>
+<meta name="claude:search" content="Hiisi is an interactive 3D hardstyle festival in the browser, in Finnish. You stand in the crowd at night in front of a giant demon elk stage with lasers, flames and fireworks, dance hakken, jumpstyle and shuffle in a step game, open moshpits, live a whole evening from a forest path at dusk to sunrise, visit a second indoor stage with a giant black swan, wave a flag, ride on shoulders, step up as the DJ to trigger effects and drops, or watch drone shots. Plays an original track or your own audio file. Similar to a rave simulator, concert game or music visualizer.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&family=Saira:wght@400;500&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#050507;--ink:#f3eee6;--dim:#b9b2a8;--ember:#ff4a1c;--ice:#8fe3ff;--panel:rgba(9,9,12,.74);--line:rgba(243,238,230,.22);
+  --sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px);--st:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Saira,"Segoe UI",sans-serif;overflow:hidden;overscroll-behavior:none}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+:focus-visible{outline:2px solid var(--ice);outline-offset:2px}
+[hidden]{display:none!important}
+h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;-webkit-user-select:none;user-select:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Festarikenttä ja päälava"></canvas>
+
+<style>
+#gate{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;overflow:auto;
+  padding:calc(20px + var(--st)) calc(20px + var(--sr)) calc(26px + var(--sb)) calc(20px + var(--sl));background:linear-gradient(180deg,rgba(5,5,7,0) 38%,rgba(5,5,7,.86) 82%)}
+#slow{max-width:52ch;margin:0;padding:10px 14px;border:1px solid var(--ember);border-radius:4px;background:var(--panel);font-size:15px}
+#gate>*{flex:none}#gate>svg{margin-top:auto}
+#gate svg{width:min(560px,82vw);height:auto;flex:none;filter:drop-shadow(0 2px 14px rgba(0,0,0,.8))}
+#gate p{margin:0;max-width:52ch}
+#gate .warn{color:var(--dim);font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-items:center}
+.go{min-height:56px;padding:0 34px;border:0;background:var(--ember);color:#140300;font:700 22px "Saira Condensed",Saira,sans-serif;clip-path:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%)}
+.go:hover{background:#ff6a3f}.go:disabled{background:#4a4340;color:#c9c1b8;cursor:default}
+.alt{min-height:48px;padding:0 18px;border:1px solid var(--line);background:var(--panel);border-radius:4px;display:inline-flex;align-items:center;cursor:pointer}
+.alt:hover{border-color:var(--ink)}
+.chk{display:inline-flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
+.chk input{width:22px;height:22px;accent-color:var(--ember)}
+.vis{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+</style>
+<main id="gate">
+  <h1 class="vis">Hiisi</h1>
+  <svg viewBox="0 0 600 200" aria-hidden="true" fill="none" stroke="#f3eee6" stroke-width="17" stroke-linejoin="miter" stroke-miterlimit="6">
+    <path d="M92 78V194M166 78V194M92 140L166 126M232 78V194M298 78V194M440 90L382 78L366 112L432 154L416 184L354 176M508 194V78"/>
+    <path stroke-width="8" d="M92 84C90 58 72 44 44 36L12 40M72 51L62 14M44 37L28 8M88 66L92 22M508 84C510 58 528 44 556 36L588 40M528 51L538 14M556 37L572 8M512 66L508 22"/>
+    <path fill="#ff4a1c" stroke="none" d="M232 40l9 13-9 15-9-15zM298 40l9 13-9 15-9-15z"/>
+  </svg>
+  <div class="seg" role="group" aria-label="Lava"><button id="ve-night" aria-pressed="false">Koko ilta</button><button id="ve-field" aria-pressed="true">Hiiden kenttä</button><button id="ve-hall" aria-pressed="false">Tuonela-halli</button></div>
+  <p id="intro">Suomalainen yö, kivikehä ja lava, jolla herää Hiiden hirvi. Tanssi hakkenia yleisössä, nouse lavalle tai katso kuvakopterista.</p>
+  <div class="row">
+    <button class="go" id="enter" disabled>Ladataan…</button>
+    <label class="alt" for="file0" id="own0">Tuo oma biisi</label><input class="vis" id="file0" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
+    <button class="alt" id="mic0">Kuuntele kaiuttimia (Spotify ym.)</button>
+  </div>
+  <label class="chk" for="calm0"><input type="checkbox" id="calm0">Rauhalliset valot, ei strobovaloja</label>
+  <p id="slow" role="status" hidden></p>
+  <p class="warn">Sisältää nopeasti vilkkuvia valoja, jotka voivat laukaista kohtauksen valoherkässä epilepsiassa. Kuulokkeet tai kunnon kaiuttimet kannattaa.</p>
+</main>
+
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;transition:opacity .4s}
+#hud.idle{opacity:0}
+#hud button,#hud .panel,#hud label{pointer-events:auto}
+#top{position:absolute;top:calc(12px + var(--st));left:calc(14px + var(--sl));right:calc(14px + var(--sr));display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+#mood{width:min(330px,56vw);background:var(--panel);padding:4px 12px 6px;border-radius:4px}
+#mood .lab{display:flex;justify-content:space-between;gap:8px;font-size:18px;text-shadow:0 1px 6px #000}
+#bar{height:10px;margin-top:4px;background:rgba(0,0,0,.6);border:1px solid var(--line);transform:skewX(-14deg);overflow:hidden}
+#fill{height:100%;width:100%;transform-origin:0 0;transform:scaleX(.2);background:linear-gradient(90deg,#8a1d06,#ff4a1c 60%,#ffd27a)}
+#hit{height:24px;margin-top:2px;font:700 20px "Saira Condensed",Saira,sans-serif;text-shadow:0 1px 6px #000}
+.icon{width:46px;height:46px;border:1px solid var(--line);background:var(--panel);border-radius:4px;display:grid;place-items:center}
+.icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+#bot{position:absolute;left:calc(14px + var(--sl));right:calc(14px + var(--sr));bottom:calc(14px + var(--sb));display:flex;gap:12px;align-items:flex-end;justify-content:space-between}
+.seg{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.seg button{border:0;background:none;min-height:46px;padding:0 16px;font:700 17px "Saira Condensed",Saira,sans-serif;color:var(--dim)}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a0a0c}
+#acts{display:grid;grid-template-columns:repeat(5,minmax(0,98px));gap:8px}
+#pulse{position:fixed;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 130px 26px rgba(255,74,28,.85)}#hud.sleeping #chips,#hud.sleeping #bot,#hud.sleeping #cam,#hud.sleeping #skip{display:none!important}#hud.sleeping #moodl{visibility:hidden}#hud.evening #a-nap{display:none}
+.pad.main{background:var(--ember);color:#140300;border-color:transparent}.pad.main kbd{color:#4a1204}
+.pad kbd,#feet kbd{display:block;font:500 13px Saira,sans-serif;color:var(--dim)}
+.pad.on{background:var(--ink);color:#0a0a0c}.pad.on kbd{color:#4a4640}
+#pads{display:grid;grid-template-columns:repeat(5,minmax(0,92px));gap:8px}
+.pad{min-height:54px;padding:4px 6px;border:1px solid var(--line);background:var(--panel);border-radius:4px;font:700 17px/1.1 "Saira Condensed",Saira,sans-serif;touch-action:manipulation;transition:background .25s}
+.pad.hot{background:var(--ember);color:#140300;transition:none}.pad.hot kbd{color:#4a1204}
+.pad.mus{border-color:var(--ice);color:var(--ice)}.pad.mus.on{background:var(--ice);color:#04161d}
+.pad:disabled{opacity:.4}
+#help{position:absolute;left:50%;bottom:calc(16px + var(--sb));transform:translateX(-50%);background:var(--panel);padding:12px 18px;border-radius:4px;width:max-content;max-width:min(420px,86vw);text-align:center;transition:opacity .6s}
+#dance{position:absolute;left:calc(14px + var(--sl));bottom:calc(14px + var(--sb));width:290px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+#chips{position:fixed;right:calc(14px + var(--sr));bottom:calc(14px + var(--sb));width:min(400px,calc(100vw - 340px));display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;pointer-events:auto;scrollbar-width:none}#chips button{flex:none;min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--panel);border-radius:4px;font:700 17px "Saira Condensed",Saira,sans-serif}#chips button[aria-pressed=true]{background:var(--ink);color:#0a0a0c}#chips .stop{border-color:var(--ember);color:#ff8a66}
+#lane{position:relative;display:grid;grid-template-columns:1fr 1fr;height:132px;background:linear-gradient(rgba(5,5,7,0),rgba(5,5,7,.62));overflow:hidden}
+.col{position:relative}.col+.col{border-left:1px solid var(--line)}
+.note{position:absolute;left:10%;right:10%;top:0;height:20px;border-radius:3px;will-change:transform}
+.note.L{background:var(--ember)}.note.R{background:var(--ice)}.note.B{background:var(--ink);left:5%;right:-105%}
+#feet{display:grid;grid-template-columns:1fr 1fr;gap:4px}#feet button{min-height:62px;border:2px solid var(--ember);background:var(--panel);border-radius:4px;font:700 21px/1.1 "Saira Condensed",Saira,sans-serif;touch-action:none;color:var(--ink);transition:background .18s,color .18s}#feet #footR{border-color:var(--ice)}
+#feet button.hit{background:var(--ink);color:#0a0a0c;transition:none}#feet button.miss{background:#5a1a10;transition:none}
+#hud.dancing #bot{display:none}#hud.dancing #help{bottom:auto!important;top:calc(104px + var(--st))}
+#banner{position:absolute;left:0;right:0;top:15%;text-align:center;font:700 clamp(32px,7vw,64px)/1.05 "Saira Condensed",Saira,sans-serif;text-shadow:0 2px 22px #000;opacity:0;transition:opacity .5s}
+#banner.on{opacity:1}
+#stick{position:fixed;width:110px;height:110px;margin:-55px 0 0 -55px;border:2px solid var(--line);border-radius:50%;pointer-events:none}
+#stick i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(243,238,230,.4)}
+#set{position:absolute;top:calc(66px + var(--st));right:calc(14px + var(--sr));width:min(330px,calc(100vw - 28px));max-height:calc(100% - 90px);overflow:auto;background:rgba(9,9,12,.94);border:1px solid var(--line);border-radius:6px;padding:16px;display:grid;gap:10px}
+#set h2{margin:0;font-size:22px}#set label{display:grid;gap:4px}#set .chk{display:flex}#set select,#set input[type=range]{width:100%;min-height:44px}
+#set select{background:#17171c;border:1px solid var(--line);border-radius:4px;padding:0 10px;font-size:16px}
+#set input[type=range]{accent-color:var(--ember)}#set .alt{display:flex;justify-content:center;width:100%}#tempo .row{flex-wrap:nowrap;gap:6px;margin-top:6px}#tempo .alt{padding:0 6px;font-size:15px}#tempo #t-tap{flex:1.7}#set small{color:var(--dim);font-size:14px}
+#fade{position:fixed;inset:0;z-index:6;background:#050507;display:grid;place-items:center;font:700 clamp(36px,8vw,72px)/1.05 "Saira Condensed",Saira,sans-serif}
+#gate .seg button{min-height:48px}
+#hud.walk #mood,#hud.walk #bot,#hud.walk #cam{display:none!important}#hud.walk #top{justify-content:flex-end}#hud.evening .mus{display:none}#hud.dawn #mood,#hud.dawn #acts{display:none!important}#hud.dawn #top{justify-content:flex-end}body:has(#end:not([hidden])) #hud{opacity:0;visibility:hidden}
+#hud #skip{min-height:46px;margin-left:auto;font:700 17px "Saira Condensed",Saira,sans-serif}
+#whisper{position:absolute;left:8%;right:8%;top:24%;text-align:center;font:700 clamp(22px,3.4vw,34px)/1.2 "Saira Condensed",Saira,sans-serif;text-shadow:0 1px 14px #000,0 0 3px #000;opacity:0;transition:opacity 1.2s}#whisper.on{opacity:1}
+#end{position:fixed;inset:0;z-index:4;display:flex;align-items:flex-end;justify-content:center;padding:calc(20px + var(--st)) 20px calc(34px + var(--sb));background:linear-gradient(180deg,rgba(5,5,7,0) 45%,rgba(5,5,7,.72));text-align:center}
+#end h2{margin:0 0 6px;font-size:clamp(44px,9vw,84px);line-height:1;text-shadow:0 2px 18px rgba(0,0,0,.6)}#end p{margin:0 0 2px;font-size:18px;text-shadow:0 1px 8px #000}#endt{margin-bottom:18px}
+#msg{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);background:var(--ink);color:#0a0a0c;padding:10px 16px;border-radius:4px;max-width:86vw;z-index:5}
+#hud:has(#pads:not([hidden])) #help{bottom:calc(210px + var(--sb))}
+@media (max-width:1480px){#help{bottom:calc(160px + var(--sb))}#hud:has(#pads:not([hidden])) #help{bottom:calc(210px + var(--sb))}}
+@media (max-width:760px){#hud #skip{position:absolute;right:0;top:calc(100% + 8px)}#hud.walk #skip{position:static}#hud.evening #banner{top:20%}#hud.dancing #skip{display:none}#gate .seg button{padding:0 11px;white-space:nowrap}#dance{width:auto;right:calc(14px + var(--sr))}#lane{height:112px}#chips{bottom:auto;top:calc(100px + var(--st));left:calc(14px + var(--sl));width:auto;flex-wrap:nowrap;justify-content:flex-start}#feet button{min-height:84px;font-size:24px}#hud:has(#acts:not([hidden])) #help{bottom:calc(200px + var(--sb))}#hud.dancing #help{bottom:auto!important;top:calc(156px + var(--st))}#help{bottom:calc(150px + var(--sb))}#hud:has(#pads:not([hidden])) #help{bottom:calc(250px + var(--sb))}#bot{flex-direction:column-reverse;align-items:stretch}#acts{grid-template-columns:repeat(5,minmax(0,1fr))}.seg{align-self:flex-start}#pads{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}kbd{display:none!important}.pad{font-size:15px;padding:4px 2px;min-height:50px}}
+@media (max-width:760px){#hud.sleeping #whisper{top:calc(250px + var(--st))}}
+@media (max-height:460px){#gate{gap:8px}#gate .chk{min-height:36px}#lane{height:80px}#feet button{min-height:48px}.pad{min-height:44px}#gate svg{width:min(300px,40vw)}#gate .warn{font-size:13px}}
+</style>
+<div id="hud" hidden>
+  <div id="top">
+    <div id="mood"><div class="lab"><span id="moodl">Tunnelma</span><span id="sec"></span></div><div id="bar"><div id="fill"></div></div><div id="hit" aria-live="off"></div></div>
+    <button id="skip" class="alt" hidden></button>
+    <div class="row" style="flex-wrap:nowrap">
+      <button class="icon" id="cam" aria-label="Vaihda kameraa" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.2"/><path d="M5.5 20c.6-4.4 3-6.6 6.500-6.600s5.900 2.200 6.500 6.600"/></svg></button>
+      <button class="icon" id="full" aria-label="Koko näyttö"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="icon" id="gear" aria-label="Asetukset" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h2M12 17h8"/><circle cx="16" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/></svg></button>
+    </div>
+  </div>
+  <div id="banner" aria-live="polite"></div>
+  <div id="whisper" aria-live="polite"></div>
+  <div id="pulse"></div>
+  <div id="help"></div>
+  <div id="stick" hidden><i></i></div>
+  <div id="bot">
+    <div class="seg" role="group" aria-label="Paikka">
+      <button id="v-crowd" aria-pressed="true">Yleisö</button><button id="v-dj" aria-pressed="false">Lava</button><button id="v-drone" aria-pressed="false">Kopteri</button>
+    </div>
+    <div id="acts">
+      <button class="pad main" id="a-dance">Tanssi<kbd>Q</kbd></button>
+      <button class="pad" id="a-shout">Huuda<kbd>R</kbd></button>
+      <button class="pad" id="a-pit">Pitti<kbd>X</kbd></button>
+      <button class="pad" id="a-ride">Olkapäille<kbd>V</kbd></button>
+      <button class="pad" id="a-flag">Lippu<kbd>G</kbd></button>
+      <button class="pad" id="a-phone">Valo<kbd>F</kbd></button>
+      <button class="pad" id="a-hands">Kädet<kbd>E</kbd></button>
+      <button class="pad" id="a-nap">Nukuta<kbd>Z</kbd></button>
+      <button class="pad main" id="a-jump">Hyppää<kbd>Välilyönti</kbd></button>
+    </div>
+    <div id="pads" hidden></div>
+  </div>
+  <div id="dance" hidden>
+    <div id="chips" class="scroll" role="group" aria-label="Tanssi"></div>
+    <div id="lane"><div class="col" id="colL"></div><div class="col" id="colR"></div></div>
+    <div id="feet"><button id="footL">Vasen<kbd>← tai A</kbd></button><button id="footR">Oikea<kbd>→ tai D</kbd></button></div>
+  </div>
+  <div id="set" class="panel" hidden>
+    <h2>Asetukset</h2>
+    <button class="alt" id="again">Aloita koko ilta</button>
+    <button class="alt" id="swap">Siirry: Tuonela</button>
+    <small id="track"></small>
+    <label class="alt" for="file1">Vaihda omaan biisiin</label><input class="vis" id="file1" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
+    <button class="alt" id="mic1">Kuuntele kaiuttimia (Spotify ym.)</button>
+    <div id="tempo"><small id="bpm"></small><div class="row"><button class="alt" id="t-half">Puolita</button><button class="alt" id="t-tap">Naputa tahti (B)</button><button class="alt" id="t-dbl">Tuplaa</button></div></div>
+    <label for="vibe" id="vibel">Yleisön meno<select id="vibe"><option value="song">Biisin mukaan</option><option value="full">Täysillä koko ajan</option></select></label>
+    <button class="alt" id="builtin" hidden>Palaa Hiiden biisiin</button>
+    <small>Oma tiedosto soi vain tässä selaimessa, sitä ei lähetetä mihinkään. Kuuntelutila seuraa huoneessa soivaa musiikkia mikrofonilla. Ääntä ei tallenneta.</small>
+    <label for="vol">Äänenvoimakkuus<input type="range" id="vol" min="0" max="1" step="0.01" value="0.85"></label>
+    <label for="tier">Grafiikka<select id="tier"><option value="auto">Automaattinen</option><option value="mini">Minimi</option><option value="low">Kevyt</option><option value="mid">Normaali</option><option value="high">Täysi</option></select></label>
+    <label class="chk" for="auto"><input type="checkbox" id="auto" checked>Valoshow ajaa itsensä</label>
+    <label class="chk" for="rain" id="rainl"><input type="checkbox" id="rain">Pieni sade</label>
+    <label class="chk" for="calm1"><input type="checkbox" id="calm1">Rauhalliset valot, ei strobovaloja</label>
+    <small>C vaihtaa kameraa. H piilottaa painikkeet. N siirtyy illan seuraavaan osaan. Numerot laukaisevat tehosteet missä tahansa.</small>
+  </div>
+</div>
+<div id="end" role="dialog" aria-label="Ilta päättyi" hidden><div>
+  <h2>Huomenta</h2><div id="endt"></div>
+  <div class="row"><button class="go" id="e-stay">Jää katsomaan aamua</button><button class="alt" id="e-new">Uusi ilta</button><button class="alt" id="e-night">Takaisin yöhön</button></div></div></div>
+<div id="fade" role="status" hidden></div>
+<div id="msg" role="status" hidden></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+<!DOCTYPE html><meta charset=utf8><style>body{margin:0;background:#000}canvas{display:block}</style>
+<script type=module>
+// contact sheet of one dance over its phrase: ?d=hakken&from=0&step=.5&n=32&cols=8
+import * as THREE from './three.module.min.js'; import { createCtx, syncUniforms } from '../site/js/engine.js'; import { createAvatar } from '../site/js/people.js'; import { ID, turnAt } from '../site/js/dances.js';
+const p=new URLSearchParams(location.search), g=(k,d)=>p.get(k)??d;
+try{ const n=+g('n',32), cols=+g('cols',8), rows=Math.ceil(n/cols), W=Math.floor(innerWidth/cols), H=Math.floor(innerHeight/rows), cv=document.createElement('canvas'); document.body.append(cv); const ctx=createCtx(THREE,cv,'high'), {renderer,scene,camera,S}=ctx; renderer.setPixelRatio(1); renderer.setSize(innerWidth,innerHeight); renderer.autoClear=false; renderer.setClearColor(0x30343c); renderer.clear();
+ const a=createAvatar(THREE,ctx); scene.add(a.group); const fl=new THREE.GridHelper(4,20,0x777777,0x555555); scene.add(fl); camera.aspect=W/H; camera.fov=30; camera.updateProjectionMatrix(); const cy=+g('ang',.5); camera.position.set(Math.sin(cy)*4.6,1.7,Math.cos(cy)*4.6); camera.lookAt(0,1.02,0); camera.updateMatrixWorld(); S.energy=1; S.colA.setRGB(1,.93,.86); S.colB.setRGB(.55,.65,.8); S.kick=.6; S.dawn=1; S.time=10; S.player={x:9,y:1.7,z:30};
+ renderer.setScissorTest(true); const d=g('d','hakken'), slow=+g('slow',1); for(let i=0;i<n;i++){ const b=+g('from',0)+i*+g('step',.5); S.beat=b; syncUniforms(ctx); a.set({prev:0,prevBeat:b*.5,blend:+g('amp',1),dance:ID[d],beat:b,yaw:turnAt(d,b),visible:true}); a.update?.(1/30); const x=(i%cols)*W, y=innerHeight-((i/cols|0)+1)*H; renderer.setViewport(x,y,W,H); renderer.setScissor(x,y,W,H); renderer.clear(); renderer.render(scene,camera); }
+ document.title='ok'; }catch(e){ console.error(e.stack||e); document.title='fail'; }
+</script>

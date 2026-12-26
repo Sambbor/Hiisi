@@ -1,0 +1,33 @@
+<!DOCTYPE html><meta charset=utf8><style>body{margin:0;background:#000}canvas{display:block}</style><canvas id=c></canvas>
+<script type=module>
+import * as THREE from './three.module.min.js'; import {createCtx,createPost,syncUniforms} from '../site/js/engine.js';
+const p=new URLSearchParams(location.search),g=(k,d)=>p.get(k)??d,mods=g('mods','stage').split(',');
+try{
+const ctx=createCtx(THREE,document.getElementById('c'),g('tier','mid')),{S,camera,renderer,scene}=ctx;
+const W=innerWidth,H=innerHeight; renderer.setPixelRatio(1);renderer.setSize(W,H); const post=createPost(THREE,ctx);post.setSize(W,H);
+camera.aspect=W/H;camera.fov=+g('fov',70);camera.updateProjectionMatrix();
+const [ex,ey,ez,tx,ty,tz]=g('cam','0,1.72,34,0,20,-5').split(',').map(Number);camera.position.set(ex,ey,ez);camera.lookAt(tx,ty,tz);camera.updateMatrixWorld();
+S.player={x:ex,y:ey,z:ez};S.view=g('view','crowd'); if(p.get('player')){const[a,b]=p.get('player').split(',').map(Number);S.player.x=a;S.player.z=b;} S.third=+g('third',0);S.dance=+g('dance',0);S.danceAmt=+g('danceAmt',0);S.ring=+g('ring',0);S.split=+g('split',0);if(p.get('pit')){const[a,b,c,d]=p.get('pit').split(',').map(Number);S.pit={x:a,z:b,r:c,amt:d};}if(p.get('wave')){const[a,b]=p.get('wave').split(',').map(Number);S.wave={r:a,k:b};}S.calm=g('calm','0')==='1';S.awake=+g('awake',0);S.dusk=+g('dusk',0);S.dawn=+g('dawn',0);S.walk=+g('walk',0);S.fill=+g('fill',1);S.leave=+g('leave',0);
+const ups=[];let stage,world,fx,show;
+if(mods.includes('stage')){stage=(await import('../site/js/stage.js')).createStage(THREE,ctx);scene.add(stage.group);ups.push(stage)}
+if(mods.includes('hall')){stage=(await import('../site/js/hall.js')).createHall(THREE,ctx);scene.add(stage.group);ups.push(stage);S.hall=true}
+if(mods.includes('world')){world=(await import('../site/js/world.js')).createWorld(THREE,ctx);scene.add(world.group);if(S.hall)world.outdoor.visible=false;ups.push(world)}
+const v=(x,y,z)=>new THREE.Vector3(x,y,z),sym=(n,f)=>Array.from({length:n},(_,i)=>f(i,n>1?i/(n-1)*2-1:0));
+if(mods.includes('path')){const p=(await import('../site/js/path.js')).createPath(THREE,ctx);scene.add(p.group);ups.push(p);window.path=p}
+if(mods.includes('people')){ // studio: a row of figures. n, detail, dance (name or list), pb (beat), seed, look (sex,top,bottoms,head | auto), face, gaze, yaw, gap, light=white|warm|rim, bg
+ const PP=await import('../site/js/people.js'),DD=await import('../site/js/dances.js'),n=+g('n','5'),geo=PP.createPersonGeometry(THREE,g('detail','hero')),V4=s=>new THREE.Vector4(...s.split(',').map(Number)),da=g('dance','idle').split(','),lk=g('look','auto'),sd=+g('seed','1'),gap=+g('gap','.62'),h=x=>{x=Math.sin(x*127.1+311.7)*43758.5453;return x-Math.floor(x)};
+ for(let i=0;i<n;i++){const k=sd+i,m=new THREE.Mesh(geo,PP.personMaterial(THREE,ctx,{uniforms:{uAt:{value:new THREE.Vector4((i-(n-1)/2)*gap,0,0,+g('yaw','0'))},uPose:{value:new THREE.Vector4(DD.ID[da[i%da.length]],0,1,+g('pb','0')+(+g('step','0'))*i)},uLook:{value:lk==='auto'?new THREE.Vector4(-1,0,0,0):V4(lk)},uRnd:{value:new THREE.Vector4(h(k),h(k+.3),h(k+.6),h(k+.9))},uFace:{value:V4(g('face','0,0,0,0'))},uGaze:{value:V4(g('gaze','0,0,0,0'))}}}));m.frustumCulled=false;scene.add(m)}
+ const L=g('light','white');window.studio=()=>{ if(L==='white'){S.colA.setRGB(1,.93,.86);S.colB.setRGB(.55,.65,.8)} if(L==='warm'){S.colA.setRGB(1,.5,.2);S.colB.setRGB(.5,.2,.6)} S.energy=.9;S.kick=.6;S.pl=0};scene.background=new THREE.Color(+g('bg','.05'),+g('bg','.05'),+g('bg','.06')); console.log('tris '+geo.index.count/3+' verts '+geo.attributes.position.count);}
+if(mods.includes('sky')){const K=await import('../site/js/sky.js');const d=K.createDrones(THREE,ctx),r=K.createRain(THREE,ctx);scene.add(d.mesh,r.mesh);r.on=g('rain','0')==='1';S.rain=r.on?1:0;if(p.get('drones'))d.start(+g('drones',64));ups.push({update:dt=>{d.update(dt,H);r.update(dt);S.droneShow=d.active}});window.dr=d}
+const anchors=stage?.anchors??{flames:sym(14,(i,t)=>v(t*50,i%2?5:26,0)),co2:sym(8,(i,t)=>v(t*30,5,1)),heads:sym(60,(i,t)=>({p:v(t*54,[7,18,30][i%3],-2),n:v(0,.4,1).normalize()})),lasers:sym(12,(i,t)=>({p:v(t*48,i%2?8:24,-1),n:v(0,.2,1).normalize()})),fireworks:sym(9,(i,t)=>v(t*50,20,-25)),eyes:[v(-2.6,26,0),v(2.6,26,0)]};
+if(mods.includes('fx')){fx=(await import('../site/js/fx.js')).createFx(THREE,ctx,anchors);scene.add(fx.group);show=(await import('../site/js/show.js')).createShow(THREE,ctx,fx)}
+const sec=g('section','drop'),beat=+g('beat','9'),run=+g('run','2'),bps=2.5,dt=1/30,LEN={warm:64,hush:32,dawn:64,gate:64,intro:64,break:64,build:32,drop:64,raw:64,drop2:64};
+let last=-1e9; for(let n=Math.round(run/dt);n>=0;n--){const b=beat-n*dt*bps;S.time=100+b/bps;S.beat=b+1000;S.sectionBeat=b;S.section=sec;S.sectionLen=LEN[sec];
+ const bi=Math.floor(S.beat);S.newBeat=bi!==last;S.newBar=S.newBeat&&bi%4===0;last=bi;S.beatInt=bi;S.bar=bi>>2;S.beatPhase=S.beat-bi;
+ const kicks=['intro','drop','raw','drop2','warm'].includes(sec);S.kickNow=kicks&&S.newBeat;S.kick=S.kickNow?1:S.kick*Math.exp(-dt/.09);
+ S.break=sec==='break'?1:0;S.build=sec==='build'?Math.max(0,b/32):0;S.energy={warm:.5,hush:.2,dawn:.2,gate:.15,intro:.6,break:.3,build:.4+.5*S.build,drop:1,raw:.9,drop2:1}[sec];S.mood=+g('mood',.6);
+ show?.update(dt);syncUniforms(ctx);ups.forEach(u=>u.update(dt));fx?.update(dt);
+ for(const t of (g('trig','')).split(',').filter(Boolean)){const[a,at]=t.split('@');if(Math.abs(n*dt-(+at||.5))<dt/2)fx?.trigger(a,1)}}
+window.studio?.();syncUniforms(ctx);post.render(); if(g('bench','')){ const gl=renderer.getContext(),px=new Uint8Array(4),N=+g('bench'),t=[]; const org=renderer.render.bind(renderer); let tris=0,calls=0; renderer.render=(a,b)=>{org(a,b);tris+=renderer.info.render.triangles;calls+=renderer.info.render.calls}; post.render(); renderer.render=org; console.log('BENCH tris '+tris+' calls '+calls); for(let i=0;i<N;i++){ const a=performance.now(); post.render(); gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px); t.push(performance.now()-a);} t.sort((a,b)=>a-b); console.log('BENCH ms '+t[N>>1].toFixed(0)); } document.title='ok '+JSON.stringify({calls:renderer.info.render.calls,tris:renderer.info.render.triangles});
+}catch(e){console.error(e.stack||e);document.title='fail'}
+</script>
