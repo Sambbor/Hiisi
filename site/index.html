@@ -31,6 +31,8 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
 #gate svg{width:min(560px,82vw);height:auto;flex:none;filter:drop-shadow(0 2px 14px rgba(0,0,0,.8))}
 #gate p{margin:0;max-width:52ch}
 #gate .warn{color:var(--dim);font-size:14px}
+#gate .song{display:flex;align-items:center;gap:12px}
+#track0{min-height:44px;cursor:pointer}
 .row{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-items:center}
 .go{min-height:56px;padding:0 34px;border:0;background:var(--ember);color:#140300;font:700 22px "Saira Condensed",Saira,sans-serif;clip-path:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%)}
 .go:hover{background:#ff6a3f}.go:disabled{background:#4a4340;color:#c9c1b8;cursor:default}
@@ -50,6 +52,7 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
   </svg>
   <div class="seg" role="group" aria-label="Lava"><button id="ve-night" aria-pressed="false">Koko ilta</button><button id="ve-field" aria-pressed="true">Hiiden kenttä</button><button id="ve-hall" aria-pressed="false">Tuonela-halli</button></div>
   <p id="intro">Suomalainen yö, kivikehä ja lava, jolla herää Hiiden hirvi. Tanssi hakkenia yleisössä, ohjaa valoja tornista tai katso kuvakopterista.</p>
+  <label class="song" for="track0">Pääsetti<select id="track0" disabled><option>Hiisi herää · 150 BPM</option></select></label>
   <div class="row">
     <button class="go" id="enter" disabled>Ladataan…</button>
     <label class="alt" for="file0" id="own0">Tuo oma biisi</label><input class="vis" id="file0" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
@@ -101,9 +104,10 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
 #stick i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(243,238,230,.4)}
 #set{position:absolute;top:calc(66px + var(--st));right:calc(14px + var(--sr));width:min(330px,calc(100vw - 28px));max-height:calc(100% - 90px);overflow:auto;background:rgba(9,9,12,.94);border:1px solid var(--line);border-radius:6px;padding:16px;display:grid;gap:10px}
 #set h2{margin:0;font-size:22px}#set label{display:grid;gap:4px}#set .chk{display:flex}#set select,#set input[type=range]{width:100%;min-height:44px}
-#set select{background:#17171c;border:1px solid var(--line);border-radius:4px;padding:0 10px;font-size:16px}
+#set select,#track0{background:#17171c;border:1px solid var(--line);border-radius:4px;padding:0 10px;font-size:16px}
 #set input[type=range]{accent-color:var(--ember)}#set .alt{display:flex;justify-content:center;width:100%}#tempo .row{flex-wrap:nowrap;gap:6px;margin-top:6px}#tempo .alt{padding:0 6px;font-size:15px}#tempo #t-tap{flex:1.7}#set small{color:var(--dim);font-size:14px}
 #fade{position:fixed;inset:0;z-index:6;background:#050507;display:grid;place-items:center;font:700 clamp(36px,8vw,72px)/1.05 "Saira Condensed",Saira,sans-serif}
+#gate .seg{align-self:center;max-width:100%}
 #gate .seg button{min-height:48px}
 #hud.walk #mood,#hud.walk #bot,#hud.walk #cam{display:none!important}#hud.walk #top{justify-content:flex-end}#hud.evening .mus{display:none}#hud.dawn #mood,#hud.dawn #acts{display:none!important}#hud.dawn #top{justify-content:flex-end}body:has(#end:not([hidden])) #hud{opacity:0;visibility:hidden}
 #hud #skip{min-height:46px;margin-left:auto;font:700 17px "Saira Condensed",Saira,sans-serif}
@@ -113,6 +117,7 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
 #msg{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);background:var(--ink);color:#0a0a0c;padding:10px 16px;border-radius:4px;max-width:86vw;z-index:5}
 @media (max-width:1480px){#help{bottom:calc(160px + var(--sb))}}
 @media (max-width:760px){#hud #skip{position:absolute;right:0;top:calc(100% + 8px)}#hud.walk #skip{position:static}#hud.evening #banner{top:20%}#hud.dancing #skip{display:none}#gate .seg button{padding:0 11px;white-space:nowrap}#dance{width:auto;right:calc(14px + var(--sr))}#lane{height:112px}#chips{bottom:auto;top:calc(100px + var(--st));left:calc(14px + var(--sl));width:auto;flex-wrap:nowrap;justify-content:flex-start}#feet button{min-height:84px;font-size:24px}#hud:has(#acts:not([hidden])) #help{bottom:calc(200px + var(--sb))}#hud.dancing #help{bottom:auto!important;top:calc(156px + var(--st))}#help{bottom:calc(150px + var(--sb))}#bot{flex-direction:column-reverse;align-items:stretch}#acts{grid-template-columns:repeat(5,minmax(0,1fr))}.seg{align-self:flex-start}kbd{display:none!important}.pad{font-size:15px;padding:4px 2px;min-height:50px}}
+@media (max-width:420px){#gate .seg button{font-size:clamp(14px,4vw,16px);padding:0 6px;white-space:normal}}
 @media (max-width:760px){#hud.sleeping #whisper{top:calc(250px + var(--st))}}
 @media (max-height:460px){#gate{gap:8px}#gate .chk{min-height:36px}#lane{height:80px}#feet button{min-height:48px}.pad{min-height:44px}#gate svg{width:min(300px,40vw)}#gate .warn{font-size:13px}}
 </style>
@@ -158,6 +163,7 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
     <button class="alt" id="again">Aloita koko ilta</button>
     <button class="alt" id="swap">Siirry: Tuonela</button>
     <small id="track"></small>
+    <label for="track1">Pääsetti<select id="track1" disabled></select></label>
     <label class="alt" for="file1">Vaihda omaan biisiin</label><input class="vis" id="file1" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
     <button class="alt" id="tab1" hidden>Jaa välilehden ääni (Spotify ym.)</button>
     <button class="alt" id="mic1">Kuuntele mikrofonilla</button>
@@ -178,6 +184,6 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
   <div class="row"><button class="go" id="e-stay">Jää katsomaan aamua</button><button class="alt" id="e-new">Uusi ilta</button><button class="alt" id="e-night">Takaisin yöhön</button></div></div></div>
 <div id="fade" role="status" hidden></div>
 <div id="msg" role="status" hidden></div>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

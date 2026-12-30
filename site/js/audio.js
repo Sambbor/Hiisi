@@ -1,6 +1,10 @@
-// HIISI audio engine: section sequencer for the built-in track, own-track analysis, crowd + sfx, places, limiter.
+// HIISI audio engine: section sequencer, own-track analysis, crowd + sfx, places, limiter.
 // Usage: const audio = await createAudio({base:'audio/', onProgress}); (click) audio.unlock(); audio.start('intro'); each frame: audio.state()
 const ORDER = ['intro','break','build','drop','raw','break','build','drop2','raw','drop'];   // then loops to index 1
+const TRACKS = [
+  { id: 'hiisi', title: 'Hiisi herää', bpm: 150 },
+  { id: 'routa', title: 'Routa', bpm: 154 },
+];
 const RATE = 44100, KICK_TAU = .095, LOOKAHEAD = 3.2;
 const FOH_PLACE = { low: .5, mid: .5, high: 0, music: .96, verb: .1, crowd: .95 };
 const PLACES = {   // eq: lowshelf 90 Hz, peak 900 Hz, highshelf 5 kHz (dB); music, reverb and crowd levels
@@ -16,41 +20,82 @@ class FriendlyError extends Error {}
 const ALIAS = { warm1:'warm', warm2:'warm', warm3:'warm', dawn1:'dawn', dawn2:'dawn' };   // segment file name -> section name seen by the show
 export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   let order = ORDER, loopTo = 1, pack = null, far = 0, farT = 0; const amb = {};
-  let ctx = null, buf = null, fxBuf = null, meta = null, shift = 0, fxShift = 0, loadError = null;
+  let ctx = null, fxBuf = null, meta = null, fxShift = 0, loadError = null;
+  const tracks = new Map();
+  let trackId = TRACKS[0].id, selection = 0;
   let N = null;                                  // graph nodes
   let mode = 'built', running = false, paused = false, pendingStart = null, volume = 1, place = 'crowd';
   let prev = null, cur = null, next = null, orderIdx = 0, queuedName = null, custom = null, gen = 0;
   const st = { playing:false, beat:0, section:'intro', sectionBeat:0, sectionLen:64, kick:0, kickNow:false, energy:0, bpm:150, custom:false, progress:0, live:false, locked:false, level:0 };
 
   // ---------- loading (starts at once, no AudioContext needed) ----------
-  const prog = [0, 0], size = [3.9e6, .55e6];
   const report = (p, label) => { if (onProgress) onProgress(clamp(p, 0, 1), label); };
-  async function getBytes(url, i) {
+  async function getBytes(url, estimate, progress) {
     const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
-    const total = +r.headers.get('content-length'); if (total > 1e5 && !r.headers.get('content-encoding')) size[i] = total;
-    if (!r.body || !r.body.getReader) { const b = await r.arrayBuffer(); prog[i] = size[i]; return b; }
+    const total = +r.headers.get('content-length') || estimate;
+    if (!r.body?.getReader) return r.arrayBuffer();
     const rd = r.body.getReader(), parts = []; let n = 0;
-    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; prog[i] = Math.min(n, size[i]); report((prog[0] + prog[1]) / (size[0] + size[1]) * .9, 'Ladataan musiikkia'); }
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; progress?.(Math.min(1, n / total)); }
     const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out.buffer;
+  }
+  async function readPack(id, progress) {
+    const json = fetch(base + id + '.json').then(r => {
+      if (!r.ok) throw new Error(id + '.json ' + r.status);
+      return r.json();
+    });
+    const [m, bytes] = await Promise.all([json, getBytes(base + id + '.mp3', id === 'ilta' ? 4.24e6 : 3.9e6, p => progress?.(.92 * p))]);
+    progress?.(.94);
+    const buf = await decode(bytes, RATE), shift = findSync(buf, m.sync) - m.sync;
+    // The original evening pack was rendered at 150 BPM and has no tempo field.
+    for (const seg of Object.values(m.segments)) Object.assign(seg, { buf, shift, bpm: seg.bpm ?? m.bpm ?? 150 });
+    for (const item of Object.values(m.items || {})) Object.assign(item, { buf, shift });
+    progress?.(1);
+    return m;
   }
   const ready = (async () => {
     try {
-      const j = fetch(base + 'hiisi.json').then(r => { if (!r.ok) throw new Error('hiisi.json ' + r.status); return r.json(); });
-      const fxP = getBytes(base + 'fx.mp3', 1).catch(e => { console.warn('fx.mp3', e); return null; });
-      const [m, bytes] = await Promise.all([j, getBytes(base + 'hiisi.mp3', 0)]);
-      report(.92, 'Viritetään äänentoistoa');
-      buf = await decode(bytes, RATE); shift = findSync(buf, m.sync) - m.sync; meta = m;
+      const fxP = getBytes(base + 'fx.mp3', .60e6).catch(e => { console.warn('fx.mp3', e); return null; });
+      const m = await readPack(trackId, p => report(.92 * p, p < .94 ? 'Ladataan musiikkia' : 'Viritetään äänentoistoa'));
+      tracks.set(trackId, m);
+      meta = { ...m, segments: { ...m.segments } };
       const fb = await fxP; if (fb) { fxBuf = await decode(fb, RATE); fxShift = findSync(fxBuf, m.fx.sync) - m.fx.sync; }
       report(1, 'Valmis'); api.isReady = true; return true;
     } catch (e) { console.error(e); loadError = 'Musiikin lataus ei onnistunut. Tarkista verkkoyhteys ja päivitä sivu.'; throw new FriendlyError(loadError); }
   })();
   ready.then(() => { if (ctx) { startCrowd(); if (pendingStart) { const s = pendingStart; pendingStart = null; start(s); } } }, () => {});
 
-  // second sound pack for the evening: warm-up, blackout, sunrise, forest. Loaded only when that mode is chosen.
+  async function selectTrack(id, onP) {
+    if (!TRACKS.some(t => t.id === id)) throw new FriendlyError('Tuntematon biisi.');
+    const request = ++selection;
+    await ready;
+    if (request !== selection) return false;
+    if (!tracks.has(id)) {
+      const pending = readPack(id, onP).catch(e => { tracks.delete(id); throw e; });
+      tracks.set(id, pending);
+    }
+    const m = await tracks.get(id);
+    if (request !== selection) return false;
+    if (id !== trackId) {
+      trackId = id;
+      meta.title = m.title;
+      meta.bpm = m.bpm;
+      Object.assign(meta.segments, m.segments);
+      if (running && mode === 'built' && cur) switchOnBar(m.segments);
+      else if (!cur && !live) st.bpm = m.bpm;
+    }
+    return true;
+  }
+
+  // Evening pack: warm-up, blackout, sunrise, forest.
   function loadEvening(onP) {
-    return pack ??= (async () => { await ready; const m = await (await fetch(base + 'ilta.json')).json(), r = await fetch(base + 'ilta.mp3'); if (!r.ok) throw new Error('ilta.mp3 ' + r.status);
-      const total = +r.headers.get('content-length') || 4.24e6, rd = r.body && r.body.getReader && r.body.getReader(); let bytes; if (!rd) bytes = await r.arrayBuffer(); else { const parts = []; let n = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; if (onP) onP(Math.min(.95, n / total)); } const o = new Uint8Array(n); let k = 0; for (const p of parts) { o.set(p, k); k += p.length; } bytes = o.buffer; }
-      const b = await decode(bytes, RATE), sh = findSync(b, m.sync) - m.sync; for (const k in m.segments) meta.segments[k] = { ...m.segments[k], buf: b, shift: sh }; for (const k in m.items) meta.fx.items[k] = { ...m.items[k], buf: b, shift: sh }; api.isEvening = true; return true; })().catch(e => { pack = null; throw e; });
+    return pack ??= (async () => {
+      await ready;
+      const m = await readPack('ilta', onP);
+      Object.assign(meta.segments, m.segments);
+      Object.assign(meta.fx.items, m.items);
+      api.isEvening = true;
+      return true;
+    })().catch(e => { pack = null; throw e; });
   }
 
   // ---------- context + graph ----------
@@ -116,15 +161,43 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   }
 
   // ---------- built-in sequencer ----------
-  const beatLen = () => 60 / meta.bpm;
-  function playSeg(name, t0, beat0, idx) {
-    const seg = meta.segments[name], bl = beatLen(), len = seg.bars * 4, dur = (seg.bars + seg.tail) * 4 * bl;
-    const e = { id: ++gen, name, t0, beat0, idx, len, cut: len, kicks: seg.kicks, vel: seg.vel, energy: seg.energy, kp: 0, src: ctx.createBufferSource(), g: gain(1), th: gain(0), stopAt: t0 + dur };
-    e.src.buffer = seg.buf || buf; e.src.connect(e.g).connect(N.music); e.src.connect(e.th).connect(N.throwIn); e.src.start(t0, seg.start + (seg.buf ? seg.shift : shift), dur); e.src.onended = () => drop(e);
+  const beatLen = (e = cur) => 60 / e.bpm;
+  function playSeg(name, at, beat0, idx, offset = 0) {
+    const seg = meta.segments[name], bl = beatLen(seg), len = seg.bars * 4, dur = (seg.bars + seg.tail) * 4 * bl;
+    // at is the splice time. t0 remains beat zero of the section at its own tempo.
+    const t0 = at - offset * bl;
+    const e = { id: ++gen, name, bpm: seg.bpm, at, offset, t0, beat0, idx, len, cut: len, kicks: seg.kicks, vel: seg.vel, energy: seg.energy, kp: 0, src: ctx.createBufferSource(), g: gain(1), th: gain(0), stopAt: t0 + dur };
+    if (offset) {
+      while (e.kp < e.kicks.length && e.kicks[e.kp] < offset) e.kp++;
+      e.g.gain.setValueAtTime(0, at);
+      e.g.gain.linearRampToValueAtTime(1, at + .002);
+    }
+    e.src.buffer = seg.buf; e.src.connect(e.g).connect(N.music); e.src.connect(e.th).connect(N.throwIn);
+    e.src.start(at, seg.start + seg.shift + offset * bl, dur - offset * bl);
+    e.src.onended = () => drop(e);
     return e;
   }
+  function switchOnBar(segments) {
+    tick();
+    // Preserve FOH cues, sleep cuts and the evening's own transitions.
+    if (next) {
+      if (segments[next.name]) {
+        drop(next);
+        next = playSeg(next.name, next.at, next.beat0, next.idx, next.offset);
+      }
+      return;
+    }
+    if (!segments[cur.name] || order.length === 1) return;
+    const bl = beatLen(), t = ctx.currentTime + .07;
+    const bar = Math.max(0, Math.ceil((t - cur.t0) / (4 * bl))) * 4;
+    if (bar >= cur.cut) return;
+    const at = cur.t0 + bar * bl;
+    cur.cut = bar;
+    cutAt(cur, at);
+    next = playSeg(cur.name, at, cur.beat0, cur.idx, bar);
+  }
   const drop = e => { try { e.src.stop(); } catch (x) {} try { e.src.disconnect(); e.g.disconnect(); if (e.th) e.th.disconnect(); } catch (x) {} };
-  const endT = e => e.t0 + e.cut * beatLen();
+  const endT = e => e.t0 + e.cut * beatLen(e);
   function cutAt(e, T) {   // silence e at T, leaving an echo in the outdoor reverb
     const g = e.g.gain, h = e.th.gain; g.cancelScheduledValues(0); h.cancelScheduledValues(0);
     if (T == null) { g.setValueAtTime(1, ctx.currentTime); h.setValueAtTime(0, ctx.currentTime); e.src.stop(e.stopAt); return; }
@@ -132,7 +205,13 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
     h.setValueAtTime(0, Math.max(ctx.currentTime, T - .4)); h.linearRampToValueAtTime(.55, Math.max(ctx.currentTime + .01, T - .1)); h.setValueAtTime(.55, T - .012); h.linearRampToValueAtTime(0, T + .003);
     e.src.stop(T + .05);
   }
-  function advance(t) { if (next && t >= next.t0) { prev = cur; cur = next; next = null; if (queuedName) queuedName = null; if (mode === 'built') orderIdx = cur.idx; } }
+  function setCut(b) {
+    const was = cur.cut;
+    cur.cut = b;
+    if (b < cur.len) cutAt(cur, cur.t0 + b * beatLen());
+    else if (was < cur.len) cutAt(cur, null);
+  }
+  function advance(t) { if (next && t >= (next.at ?? next.t0)) { prev = cur; cur = next; next = null; if (queuedName) queuedName = null; if (mode === 'built') orderIdx = cur.idx; } }
   const following = i => i + 1 < order.length ? i + 1 : loopTo;
   function tick() {
     if (!ctx || !running || paused) return; const t = ctx.currentTime; advance(t);
@@ -146,10 +225,10 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   function playlist(list, loop = -1, q = 16) {   // q = 0: start over at once
     if (!ctx || !api.isReady) return false; if (!q || mode !== 'built' || !running || !cur) { stopLive(); stopAll(.3); custom = null; mode = 'built'; running = true; if (paused) resume(); order = list; loopTo = loop; orderIdx = 0; prev = next = null; cur = playSeg(list[0], ctx.currentTime + .25, 0, 0); return true; }
     tick(); const t = ctx.currentTime + .08, bl = beatLen(); if (next) { drop(next); next = null; } let b = Math.max(q, Math.ceil((t - cur.t0) / bl / q) * q); if (b > cur.len) b = cur.len; if (cur.t0 + b * bl < t) b = Math.ceil((t - cur.t0) / bl / 4) * 4;
-    cur.cut = b; if (b < cur.len) cutAt(cur, cur.t0 + b * bl); order = list; loopTo = loop; next = playSeg(list[0], cur.t0 + b * bl, cur.beat0 + b, 0); orderIdx = 0; return true; }
+    setCut(b); order = list; loopTo = loop; next = playSeg(list[0], cur.t0 + b * bl, cur.beat0 + b, 0); orderIdx = 0; return true; }
   // "Hiisi nukahtaa": the song stops at the next q beats and nothing follows. Returns the moment of silence (context time), 0 when it cannot be done
   function cutSilence(q = 8) { if (!ctx || live || mode !== 'built' || !running || !cur || !api.isReady) return 0; tick(); const t = ctx.currentTime + .08, bl = beatLen(); if (next) { drop(next); next = null; } let b = Math.max(q, Math.ceil((t - cur.t0) / bl / q) * q); if (b > cur.len) b = cur.len; if (cur.t0 + b * bl < t) b = Math.ceil((t - cur.t0) / bl);
-    cur.cut = b; if (b < cur.len) cutAt(cur, cur.t0 + b * bl); order = [cur.name]; orderIdx = 0; loopTo = -1; queuedName = null; return cur.t0 + b * bl; }
+    setCut(b); order = [cur.name]; orderIdx = 0; loopTo = -1; queuedName = null; return cur.t0 + b * bl; }
   // ... and comes back exactly at T: list = programme of the evening, null = own song from the drop on
   function wakeAt(T, list = null) { if (!ctx) return; stopAll(.05); mode = 'built'; running = true; order = list || ORDER; loopTo = list ? -1 : 1; const i = list ? 0 : Math.max(0, ORDER.indexOf('drop')); orderIdx = i; cur = playSeg(order[i], Math.max(T, ctx.currentTime + .02), 0, i); }
   function start(section = 'intro') { order = ORDER; loopTo = 1;
@@ -173,7 +252,7 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
     const q = now ? 4 : 16, bl = beatLen(); if (next) { drop(next); next = null; }
     let b = Math.max(q, Math.ceil((t - cur.t0) / bl / q) * q); if (t < cur.t0) b = q; if (b >= cur.len) b = cur.len;
     if (cur.t0 + b * bl < t) return false;
-    const was = cur.cut; cur.cut = b; if (b < cur.len) cutAt(cur, cur.t0 + b * bl); else if (was < cur.len) cutAt(cur, null);
+    setCut(b);
     let i = orderIdx; for (let k = 0; k < ORDER.length; k++) { i = following(i); if (ORDER[i] === section) break; } if (ORDER[i] !== section) i = 0;
     next = playSeg(section, cur.t0 + b * bl, cur.beat0 + b, i); queuedName = section; return true;
   }
@@ -329,10 +408,10 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
     st.kickNow = false; st.playing = running && !paused && !!ctx && ctx.state === 'running'; st.custom = mode === 'custom';
     if (!ctx || !cur) { st.kick = 0; st.playing = false; return st; }
     const t = audible(); advance(ctx.currentTime);
-    const e = prev && t < cur.t0 ? prev : cur, bt = 60 / (st.bpm = mode === 'custom' && custom ? custom.bpm : meta.bpm);
+    const e = prev && t < (cur.at ?? cur.t0) ? prev : cur, bt = 60 / (st.bpm = mode === 'custom' && custom ? custom.bpm : e.bpm);
     if (mode === 'built') {
       const sb = Math.max(0, (t - e.t0) / bt); st.section = ALIAS[e.name] || e.name; st.seg = e.name; st.idx = e.idx; st.ended = loopTo < 0 && !next && sb >= e.len; st.sectionLen = e.len; st.sectionBeat = sb; st.beat = e.beat0 + sb; st.progress = Math.min(1, sb / e.len);
-      while (e.kp < e.kicks.length && e.kicks[e.kp] <= sb && e.kicks[e.kp] < e.cut) { lastKickT = e.t0 + e.kicks[e.kp] * bt; lastKickV = e.vel[e.kp]; if (t - lastKickT < .15) st.kickNow = true; e.kp++; }
+      while (t >= e.t0 && e.kp < e.kicks.length && e.kicks[e.kp] <= sb && e.kicks[e.kp] < e.cut) { lastKickT = e.t0 + e.kicks[e.kp] * bt; lastKickV = e.vel[e.kp]; if (t - lastKickT < .15) st.kickNow = true; e.kp++; }
       const b = sb / 4, i = Math.min(e.energy.length - 1, b | 0), j = Math.min(e.energy.length - 1, i + 1); st.energy = e.energy[i] + (e.energy[j] - e.energy[i]) * Math.min(1, b - i);
     } else {
       const pos = Math.max(0, t - e.t0 + e.off), b = beatAt(pos), S = custom.sections, K = custom.kicks; st.beat = Math.max(0, b); st.progress = pos / custom.duration;
@@ -371,6 +450,7 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
 
   const warm = () => ['warm1', 'warm2', 'warm3'].filter(k => meta && meta.segments[k]);
   const api = { cutSilence, wakeAt, clock: () => ctx ? audible() : 0, get bus() { return N && { sfx: N.sfx, echo: N.throwIn }; }, warm, loadEvening, playlist, setFar, ambient, ready, isReady: false, isEvening: false, unlock, start, queue, state, loadCustom, playLoaded, useBuiltIn, seek, pause, resume, setVolume, crowd, sfx, setPlace, setRoom, listen, listenTab, stopListening, setTempo, onended: null, onliveend: null, get live() { return !!live; }, get liveSource() { return live ? live.source : null; }, get canListenTab() { return canTab(); }, get soft() { return live ? !live.tk.locked || live.tk.soft : mode === 'custom' && !!custom && custom.kind === 'general'; }, get confidence() { return live ? (live.tk.locked ? live.tk.conf : 0) : mode === 'custom' && custom ? custom.confidence : 1; },
+    tracks: TRACKS, selectTrack, get trackId() { return trackId; },
     get queued() { return queuedName; }, get paused() { return paused; }, get trackName() { return live ? (live.source === 'tab' ? 'Välilehden ääni' : 'Huoneen musiikki') : mode === 'custom' && custom ? custom.name : (meta ? meta.title : 'HIISI'); }, get context() { return ctx; }, get output() { return N && N.vol; },
     get duration() { return mode === 'custom' && custom ? custom.duration : 0; }, get position() { return mode === 'custom' && custom && cur ? st.progress * custom.duration : 0; }, get sections() { return mode === 'custom' && custom ? custom.sections : null; } };
   return api;

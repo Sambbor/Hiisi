@@ -38,7 +38,7 @@ export function createDrones(THREE, ctx) {
   const go = (i, c) => { if (u.uB.value === i) return; u.uA.value = u.uB.value; u.uB.value = i; u.uM.value = 0; u.uCol.value = c; };
   const D = { mesh:m, active:false, start(len = 64) { if (t >= 0) return; t = 0; hold = len; u.uA.value = u.uB.value = 0; u.uM.value = 1; burst = 0; last = S.beat; },
     update(dt, h) {
-      if (S.section !== sec) { if (S.section === 'break' && S.view !== undefined && ++brk%2 === 0) D.start(1e9); sec = S.section; }
+      if (S.section !== sec) { if (S.section === 'break' && !S.live && S.view !== undefined && ++brk%2 === 0) D.start(1e9); sec = S.section; }
       D.active = t >= 0; m.visible = D.active; if (t < 0) return; u.uH.value = h; const db = S.beat - last; last = S.beat; if (db > 0 && db < 4) t += db; spin += dt*.35; u.uSpin.value = spin; on += (1-on)*(1-Math.exp(-dt*1.5)); const loud = S.section === 'drop' || S.section === 'drop2' || S.section === 'raw';
       if (hold > 1e8 && loud) hold = t + 34; // Hiisi stays over the finale, then bursts
       let cue = CUES[0]; for (const c of CUES) if (t >= c[0]) cue = c; if (t < hold) go(cue[1], loud ? 2 : cue[2]); if (loud && t < hold) { go(3, 2); u.uCol.value = 2; }
