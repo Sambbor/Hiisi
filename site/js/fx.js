@@ -1,4 +1,4 @@
-// Festival FX rig: owns all light/pyro meshes. show.js writes `fx.rig`; players call fx.trigger().
+// Festival FX rig: owns all light/pyro meshes. show.js writes `fx.rig`; players call fx.trigger(), the desk also fx.hold() and fx.dropHit().
 import { noiseTexture, sat, clamp, hash } from './fx-util.js';
 import { createBeams } from './fx-beams.js';
 import { createLasers } from './fx-lasers.js';
@@ -27,8 +27,11 @@ export function createFx(THREE,ctx,anchors){
   let ph=0, lastBeat=null, seq=0; const cA=[1,.3,.05], cB=[.2,.6,1];
   // player overlay timers (seconds left)
   const P={ laser:0, strobe:0, black:0, white:0, blind:0, bands:0, phones:0, n:0 }; const saveB={...BEAM0}, saveL={...LASER0};
+  // live pads: held = still down, holdT = fx clock when it went down, TAP = shorter presses count as a normal hit
+  const held={ strobe:false, blinder:false, blackout:false, lasers:false }, holdT={ strobe:0, blinder:0, blackout:0, lasers:0 }, TAP={ strobe:.32, blinder:.32, blackout:.38, lasers:.45 }, LASOUT=.6;
+  let lasOut=false, lasIx=0, lasM=1, swell=0;
   const out={ fire:0, fireX:0, flash:new THREE.Color(0,0,0), strobe:0, bands:0, phones:0, black:0, blinder:0 };
-  const fx={ group, rig, out, onEvent:null, beams, flames, co2, firework, salvo, mines, comets, gerbs, blinder, confetti:s=>{ air.confetti(s); emit('confetti',1); }, update, trigger, crowdFx:crowd.crowdFx, strobe:(t)=>{ P.strobe=Math.max(P.strobe,t); } };
+  const fx={ group, rig, out, onEvent:null, beams, flames, co2, firework, salvo, mines, comets, gerbs, blinder, confetti:s=>{ air.confetti(s); emit('confetti',1); }, update, trigger, hold, releaseAll, dropHit, held, crowdFx:crowd.crowdFx, strobe:(t)=>{ P.strobe=Math.max(P.strobe,t); } };
   fx.setLoad=l=>{ if(air.haze)air.haze.visible=l<1; air.embers.visible=l<3; };
   const emit=(n,s)=>{ if(fx.onEvent) fx.onEvent(n,s); };
 
@@ -60,7 +63,7 @@ export function createFx(THREE,ctx,anchors){
   function trigger(name,strength=1){ const s=clamp(strength||1,.3,1.5), n=++P.n;
     switch(name){
       case 'flames': flames('all','all',15*s,.75,0,0,true); flames(n&1?'cross':'fan','deck',13*s,.45,0,.95); if(n&1) flames('out','deck',15*s,.3,.05,1.5); else flames('lr','all',15*s,.3,.04,1.5); break;
-      case 'lasers': P.laser=4.5; P.black=Math.max(P.black,.12); emit('lasers',s); break;
+      case 'lasers': lasOut=false; P.laser=4.5; P.black=Math.max(P.black,.12); emit('lasers',s); break;
       case 'strobe': P.strobe=1.7*s; emit('strobe',s); break;
       case 'co2': co2('all',16*s,.55,0,0,true); co2('cross',15*s,.4,0,.85); co2('all',16*s,.35,0,1.5); break;
       case 'fireworks': { const k=['peony','chrys','cross','ring','willow'][n%5]; comets(48); salvo(k,5,78,.12,1.1,.55,.05); salvo(k==='willow'?'strobe':'willow',4,88,.16,1,.9,.8); break; }
@@ -72,24 +75,59 @@ export function createFx(THREE,ctx,anchors){
       case 'bands': P.bands=7; break; case 'phones': P.phones=9; break;
     } }
 
+  // momentary pads. Press returns 1 when the pad took the hold. Release returns 0, or 1 when a long blackout burst open
+  function hold(name,active=true){ if(TAP[name]===undefined) return 0; const now=com.uT.value;
+    if(active){ if(held[name]) return 1; held[name]=true; holdT[name]=now; // update() keeps the timers up from here on
+      switch(name){
+        case 'strobe': P.strobe=Math.max(P.strobe,.3); break;
+        case 'blinder': P.blind=Math.max(P.blind,1.5); break;
+        case 'lasers': P.n++; lasOut=false; P.laser=4.5; P.black=Math.max(P.black,.12); break;
+        case 'blackout': P.black=1.25; P.white=2.3; P.blind=0; if(!held.strobe) P.strobe=0; out.black=1; break;
+      }
+      emit(name,1); return 1; }
+    if(!held[name]) return 0; held[name]=false; const t=now-holdT[name], tap=t<TAP[name];
+    switch(name){
+      case 'strobe': P.strobe=tap?.55-t:0; if(!tap) out.strobe=0; break;
+      case 'blinder': if(P.black<=0) P.white=tap?1.1-t:.15; break; // the lamps cool down on their own
+      case 'lasers': lasOut=!tap; P.laser=tap?3.5:LASOUT; break;
+      case 'blackout': if(tap){ P.black=1.25-t; P.white=2.3-t; break; } burst(); emit('blinder',1); return 1;
+    }
+    return 0; }
+  // out of the dark in one hit, softer in calm mode
+  function burst(){ P.black=0; out.black=0; P.blind=Math.max(P.blind,S.calm?.7:1.25); P.white=S.calm?0:.55; }
+  // window blur, view switch, calm toggle: let go of everything without any extra hit
+  function releaseAll(){
+    if(held.strobe){ P.strobe=0; out.strobe=0; } if(held.lasers){ lasOut=true; P.laser=LASOUT; }
+    if(held.blackout){ P.black=P.white=0; out.black=0; } else if(held.blinder&&P.black<=0) P.white=0;
+    held.strobe=held.blinder=held.blackout=held.lasers=false; }
+  // Drop-isku: everything on the one. It also opens a blackout that is still held
+  function dropHit(isHall=S.hall){ held.blackout=false; burst(); emit('blinder',1);
+    if(isHall){ gerbs(13,1.3); mines('all',1.35,0); } else { flames('all','deck',15,.5,0,0,true); mines('all',1.3,0); }
+    co2('all',15,.38,0,0,true); }
+
   let em=.5; const PL=['tunnel','sky','burst','cross'];
   function update(dt){ dt=Math.min(dt,.1); com.uT.value+=dt; const b=S.sectionBeat; if(S.roarNow>0) breath(S.roarNow); 
     let db=lastBeat===null?0:S.beat-lastBeat; lastBeat=S.beat; if(S.section==='gate'||db<0||db>1) db=dt*2; ph+=db*rig.speed;
     buf.set(1280,720); renderer.getDrawingBufferSize(buf); com.uCam.value.copy(camera.position); com.uPx.value=2/(camera.projectionMatrix.elements[5]*Math.max(240,buf.y));
     for(const k in P) if(k!=='n'&&k!=='blind'&&P[k]>0) P[k]=Math.max(0,P[k]-dt);
-    P.blind=P.blind>.01?P.blind*Math.exp(-dt*(S.calm?1.6:P.blind>.8?2:4.2)):0; const bl=Math.min(1.3,P.blind)*(S.calm?.45:1);
+    P.blind=P.blind>.01?P.blind*Math.exp(-dt*(S.calm?1.6:P.blind>.8?2:4.2)):0;
+    if(held.strobe) P.strobe=Math.max(P.strobe,.3); if(held.lasers) P.laser=4.5; if(held.blinder){ P.blind=Math.max(P.blind,1.3); if(P.black<=0) P.white=Math.max(P.white,.3); }
+    if(held.blackout){ P.black=1.25; P.white=2.3; if(!held.blinder) P.blind=0; } // the show's own blinder hits stay dark too
+    const bl=Math.min(1.3,P.blind)*(S.calm?.45:1);
     let master=rig.master; const R=rig.beam, L=rig.laser;
     // overlays are applied on temporary copies, so the director's look survives
     let ob=null, ol=null; 
     if(P.black>0&&P.white!==0&&P.white>P.black-.01&&P.white>1.05){ master*=.0; } else if(P.black>0) master*=.05;
     else if(P.white>0){ ob=Object.assign(saveB,R); ob.aim='fan'; ob.dim='all'; ob.int=1.5; ob.white=.85; ob.g0=ob.gm=ob.gt=1; master=Math.max(master,.9); }
     const ob0=ob; // the blinder pad may use the heads even when the desk has killed them, the laser pad may not
-    if(P.laser>0&&P.black<=0){ ol=Object.assign(saveL,L); const q=PL[(Math.floor((4.5-P.laser)/1.13)+P.n)&3]; ol.pat=q; ol.int=1.5; ol.gate=q==='burst'?'q':''; ol.col='line'; ol.width=1.25; ob=ob||Object.assign(saveB,R); ob.int*=.35; master=Math.max(master,.9); }
+    if(P.laser>0&&P.black<=0){ ol=Object.assign(saveL,L); const f=lasOut?sat(P.laser/LASOUT):1, m0=master, l0=rig.laserMaster??master; // f: a released hold fades back into the show
+      if(held.lasers) lasIx=Math.floor((com.uT.value-holdT.lasers)/1.2)+P.n; else if(!lasOut) lasIx=Math.floor((4.5-P.laser)/1.13)+P.n;
+      const q=PL[lasIx&3]; ol.pat=q; ol.int=L.int+(1.5-L.int)*f; ol.gate=q==='burst'?'q':''; ol.col='line'; ol.width=1.25; ob=ob||Object.assign(saveB,R); ob.int*=1-.65*f; master=m0+(Math.max(m0,.9)-m0)*f; lasM=l0+(master-l0)*f; }
     // strobe: ~10 Hz square, slow swell in calm mode
-    let st=0; if(P.strobe>0) st=S.calm?0:(Math.floor(com.uT.value*18)&1?1:0); out.swell=P.strobe>0&&S.calm?1:0;
+    let st=0; if(P.strobe>0) st=S.calm?0:(Math.floor(com.uT.value*18)&1?1:0); swell=S.calm?swell+((P.strobe>0?1:0)-swell)*(1-Math.exp(-dt*2.5)):0; out.swell=swell<.01?0:swell;
     com.blinder=Math.max(bl,st*.75,out.swell*.35);
     if(ob) rig.beam=ob; if(ol) rig.laser=ol; const b2=b;
-    crowd.update(dt,Math.min(1.2,rig.laser.int+rig.sheet.int)*(rig.laserMaster??master),out.fireX); rig.spot=crowd.spot; if(ol) rig.laserMaster=master;
+    crowd.update(dt,Math.min(1.2,rig.laser.int+rig.sheet.int)*(rig.laserMaster??master),out.fireX); rig.spot=crowd.spot; if(ol) rig.laserMaster=lasM;
     lasers.update(dt,rig,b2,ph,master); beams.update(dt,rig,b2,ph,rig.beamsOff&&!ob0?0:master); rig.beam=R; rig.laser=L;
     out.fire=jets.update(); out.fireX=jets.st.x; for(let i=0;i<jets.NG;i++){ const j=i*4,G=jets.glow,v=Math.min(1.3,G[j+3]); beams.setFlare(beams.extraBase+2+i,G[j],G[j+1],G[j+2],v<.03?0:9+5*v,.31*v,.092*v,.013*v,-1); } S.fireX=out.fireX;
     fw.update(out.flash); air.update(); em+=(rig.embers-em)*(1-Math.exp(-dt)); air.uAmt.value=Math.min(1,em+out.fire*.8); air.uHz.value=rig.haze*(.25+.75*Math.min(1,rig.level??rig.master));

@@ -153,7 +153,8 @@ export function createShow(THREE,ctx,fx){
     if(white>0){ tA.lerp(WHITE,white); tB.lerp(WHITE,white); }
     if(pd<1){ tA.multiplyScalar(pd); tB.multiplyScalar(pd); } const bk=fx.out.black; dark=Math.max(dark,bk*(calm?.6:1)); if(dark>0){ const k=1-.97*dark; tA.multiplyScalar(k); tB.multiplyScalar(k); }
     const k=(snap&&!(calm&&sec===lastLookSec))||dark>.5?1:1-Math.exp(-dt*(calm?1.5:darkWas>.5?60:sec==='break'||sec==='gate'?1.2:6)); S.colA.lerp(tA,k); S.colB.lerp(tB,k); snap=false; darkWas=dark; lastLookSec=sec;
-    R.beam.white=Math.max(LOOK[look].b.white||0,white); R.laser.white=white*.6; focus(ip,b,len,dt); const dq=S.droneShow&&sec==='break'?.42:1; R.master=master*(1-dark)/pd*dq*foc[0]; R.sheetMaster=master*(1-dark)/pd*dq*foc[2]; R.eyeMaster=eyesOnly?1:R.master/Math.max(.2,foc[0]); R.laserMaster=(sec==='raw'&&show.auto&&!calm?1:master)*(1-dark)/pd*dq*foc[1]; // raw: laser hits survive the dark off-beat if(eyesOnly) R.beam.eyes=1; else if(sec==='raw') R.beam.eyes=0;
+    R.beam.white=Math.max(LOOK[look].b.white||0,white); R.laser.white=white*.6; focus(ip,b,len,dt); const dq=S.droneShow&&sec==='break'?.42:1; R.master=master*(1-dark)/pd*dq*foc[0]; R.sheetMaster=master*(1-dark)/pd*dq*foc[2]; R.eyeMaster=eyesOnly?1:R.master/Math.max(.2,foc[0]); R.laserMaster=(sec==='raw'&&show.auto&&!calm?1:master)*(1-dark)/pd*dq*foc[1]; // raw: laser hits survive the dark off-beat
+    if(eyesOnly) R.beam.eyes=1; else if(sec==='raw') R.beam.eyes=0;
     // desk faders come last: group kills and the grand master. Pads (fx.trigger) are added later in fx.js, so they still read on top
     const dm=Number.isFinite(show.dimmer)?sat(show.dimmer):1; dimV=Math.abs(dm-dimV)<.002?dm:dimV+(dm-dimV)*(1-Math.exp(-dt*14)); const bK=show.beamsOn?dimV:0, lK=show.lasersOn?dimV:0;
     R.level=R.master*dimV; R.beamsOff=!show.beamsOn; R.master*=bK; R.eyeMaster*=bK; R.laserMaster*=lK; R.sheetMaster*=lK;

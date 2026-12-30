@@ -92,7 +92,8 @@ export function createPlayer(THREE, ctx, canvas, stickEl) {
       still=l>.1||P.pitch!==lastPitch||P.y>0?0:still+dt; if(S.droneShow&&still>1.2&&P.pitch<.70&&!P.third)P.pitch+=(.71-P.pitch)*Math.min(1,dt*.9); lastPitch=P.pitch; // glance up at the drones when standing still
       bobK+=((l>.1?1:0)-bobK)*Math.min(1,dt*7); const bob=(Math.abs(Math.sin(P.walkPhase*Math.PI))-.5)*.040*bobK, // the head rises between the footfalls
          near=Math.max(0,1-P.z/110); shake*=Math.exp(-dt*5);
-      const k=S.calm?0:S.kick*S.energy*near*.013, sh=S.calm?0:shake; rideK+=((P.ride?1:0)-rideK)*Math.min(1,dt*3.5); P.thirdK+=((P.third?1:0)-P.thirdK)*Math.min(1,dt*6); P.up+=((P.upT&&P.dancing?1:0)-P.up)*Math.min(1,dt*2.2); if(P.upT&&P.dancing){ camYaw+=(.10-camYaw)*Math.min(1,dt*2.2); camPitch+=(-.10-camPitch)*Math.min(1,dt*2.2); } // upT: look up at the sleeping Hiisi over the dancer if(P.thirdK>.995)P.thirdK=1; if(P.thirdK<.005)P.thirdK=0;
+      const k=S.calm?0:S.kick*S.energy*near*.013, sh=S.calm?0:shake; rideK+=((P.ride?1:0)-rideK)*Math.min(1,dt*3.5); P.thirdK+=((P.third?1:0)-P.thirdK)*Math.min(1,dt*6); P.up+=((P.upT&&P.dancing?1:0)-P.up)*Math.min(1,dt*2.2); if(P.upT&&P.dancing){ camYaw+=(.10-camYaw)*Math.min(1,dt*2.2); camPitch+=(-.10-camPitch)*Math.min(1,dt*2.2); } // upT: look up at the sleeping Hiisi over the dancer
+      if(P.thirdK>.995)P.thirdK=1; if(P.thirdK<.005)P.thirdK=0; // land exactly, so first person is really first person again
       const sw=rideK*Math.sin(S.beat*Math.PI*.5), eye=1.72+P.y+bob-k*.6+rideK*(1.02+.02*Math.cos(S.beat*6.283));
       camera.position.set(P.x+sw*.05,eye,P.z); camera.rotation.set(P.pitch+k*.35+sh*.03*Math.sin(S.time*31),P.yaw+sh*.03*Math.sin(S.time*27),Math.sin(S.time*.7)*.004+sw*.015+sh*.05*Math.sin(S.time*19));
       if(P.thirdK>0){ // camera behind the avatar, stage in the background

@@ -322,7 +322,11 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   function useBuiltIn(section) { if (mode === 'built' && running && !section) return; stopLive(); section = section || 'break'; stopAll(.5); custom = null; if (api.isReady && ctx) start(section); }
 
   // ---------- live listening: microphone or browser tab/system audio (analysed only, never routed to speakers or stored) ----------
-  let live = null, liveGen = 0;
+  let live = null, liveGen = 0, liveLatency = 0;
+  function setLiveLatency(sec) {
+    liveLatency = clamp(Number(sec) || 0, -.25, .25);
+    if (live) live.lat = live.baseLat + liveLatency;   // liveState eases the displayed beat
+  }
   const NO_MIC = 'Mikrofoni ei ole käytettävissä tässä näkymässä. Avaa peli selaimessa ja salli mikrofoni.';
   const NO_TAB = 'Selain ei tue välilehden äänen jakoa tässä laitteessa. Käytä tietokoneen Chrome- tai Edge-selainta, tai kokeile mikrofonikuuntelua.';
   const TAB_CONSTRAINTS = {
@@ -371,16 +375,17 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
       const src = c.createMediaStreamSource(audioStream), mute = c.createGain(); mute.gain.value = 0; mute.connect(c.destination);
       const set = audioTrack.getSettings ? audioTrack.getSettings() : {};
       const baseLat = isTab ? clamp((set.latency || .008) + .008, .005, .12) : clamp((set.latency || .01) + .018, .01, .15);
-      const L = { source: isTab ? 'tab' : 'mic', ctx: c, kill, tk: new LiveTracker(), src, node: null, onLevel, liveSfx, lat: baseLat + (latency || 0), o1: 1e9, o2: 1e9, oT: 0, disp: 0, last: 0, kT: -9, kV: 0, lvT: 0, lockSeen: 0 };
+      const L = { source: isTab ? 'tab' : 'mic', ctx: c, kill, tk: new LiveTracker(), src, node: null, onLevel, liveSfx, baseLat: baseLat + (Number(latency) || 0), lat: 0, o1: 1e9, o2: 1e9, oT: 0, disp: 0, last: 0, kT: -9, kV: 0, lvT: 0, lockSeen: 0 };
       const feed = (f, n) => { L.tk.push(f, n); const p = performance.now() / 1000, o = p - L.tk.time; if (p - L.oT > 2.5) { L.oT = p; L.o2 = L.o1; L.o1 = o; } else if (o < L.o1) L.o1 = o; if (L.onLevel && p - L.lvT > .06) { L.lvT = p; L.onLevel(L.tk.level, L.tk.locked); } };
       try {
         const code = `const FE=${frontEnd.toString().replace(/^export\s+/, '')};registerProcessor('hiisi-mic',class extends AudioWorkletProcessor{constructor(){super();this.f=FE(sampleRate);this.o=new Float32Array(64);this.b=[];this.z=new Float32Array(128);}process(i){const c=i[0]&&i[0][0]||this.z,k=this.f.push(c,this.o);for(let q=0;q<k;q++)this.b.push(this.o[q]);if(this.b.length>=12){const m=Float32Array.from(this.b);this.b.length=0;this.port.postMessage(m,[m.buffer]);}return true;}});`;
         const u = URL.createObjectURL(new Blob([code], { type: 'text/javascript' })); try { await c.audioWorklet.addModule(u); } finally { URL.revokeObjectURL(u); }
         L.node = new AudioWorkletNode(c, 'hiisi-mic', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' }); L.node.port.onmessage = e => { if (live === L) feed(e.data, e.data.length); };
       } catch (e) {   // worklet blocked: older node on the main thread (1 input channel downmixes stereo to mono)
-        const fe = frontEnd(c.sampleRate), out = new Float32Array(256); L.node = c.createScriptProcessor(512, 1, 1); L.lat += 512 / c.sampleRate; L.node.onaudioprocess = ev => { const k = fe.push(ev.inputBuffer.getChannelData(0), out); if (live === L) feed(out, k); };
+        const fe = frontEnd(c.sampleRate), out = new Float32Array(256); L.node = c.createScriptProcessor(512, 1, 1); L.baseLat += 512 / c.sampleRate; L.node.onaudioprocess = ev => { const k = fe.push(ev.inputBuffer.getChannelData(0), out); if (live === L) feed(out, k); };
       }
       if (g !== liveGen) { kill(); return false; }
+      L.lat = L.baseLat + liveLatency;
       src.connect(L.node).connect(mute); stopLive(); liveGen = g; pendingStart = null; stopAll(.4); custom = null; mode = 'live'; paused = false; running = true; live = L; session(isTab ? 'playback' : 'play-and-record'); if (ctx) ctx.resume().catch(() => {}); crowdNow.t = 0; crowd();
       const onEnd = () => { if (live === L) { stopListening(); if (api.onliveend) api.onliveend(isTab ? 'Välilehden äänen jako päättyi.' : 'Mikrofoni irtosi, joten kuuntelu loppui.'); } };
       audioTrack.onended = onEnd; for (const vt of videoTracks) vt.onended = onEnd;
@@ -451,6 +456,7 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
 
   const warm = () => ['warm1', 'warm2', 'warm3'].filter(k => meta && meta.segments[k]);
   const api = { cutSilence, wakeAt, clock: () => ctx ? audible() : 0, get bus() { return N && { sfx: N.sfx, echo: N.throwIn }; }, warm, loadEvening, playlist, setFar, ambient, ready, isReady: false, isEvening: false, unlock, start, queue, state, loadCustom, playLoaded, useBuiltIn, seek, pause, resume, setVolume, crowd, sfx, setPlace, setRoom, listen, listenTab, stopListening, setTempo, onended: null, onliveend: null, get live() { return !!live; }, get liveSource() { return live ? live.source : null; }, get canListenTab() { return canTab(); }, get soft() { return live ? !live.tk.locked || live.tk.soft : mode === 'custom' && !!custom && custom.kind === 'general'; }, get confidence() { return live ? (live.tk.locked ? live.tk.conf : 0) : mode === 'custom' && custom ? custom.confidence : 1; },
+    setLiveLatency, get liveLatency() { return liveLatency; },
     tracks: TRACKS, selectTrack, get trackId() { return trackId; },
     get queued() { return queuedName; }, get paused() { return paused; }, get trackName() { return live ? (live.source === 'tab' ? 'Välilehden ääni' : 'Huoneen musiikki') : mode === 'custom' && custom ? custom.name : (meta ? meta.title : 'HIISI'); }, get context() { return ctx; }, get output() { return N && N.vol; },
     get duration() { return mode === 'custom' && custom ? custom.duration : 0; }, get position() { return mode === 'custom' && custom && cur ? st.progress * custom.duration : 0; }, get sections() { return mode === 'custom' && custom ? custom.sections : null; } };
@@ -699,7 +705,7 @@ export class LiveTracker {
       if (h >= 28 && k - this.secK >= 12 && av(h - 6, 6, 'cnt') >= 2.4 && av(h - 6, 6, 'hi') > av(h - 28, 12, 'hi') + 2.8) { this.setSection('build', k, 16); this.rolled = true; this.buildLen = 8; this.hiTop = -99; return; }
       if (this.dropCheck && k - this.dropCheck >= 3) { if (pres < 2 && this.lastKickK <= this.dropCheck) { this.setSection('break', this.calmK, 64); this.calm = k - this.calmK; this.dropCheck = 0; return; } this.dropCheck = 0; }
       if (pres <= 3 && k - this.lastKickK >= 4 || pres <= 1 && k - this.secK >= 6) { let z = k; while (z > k - 8 && this.q[(z - 1) & 15] === 0) z--; this.calmK = z; this.calm = k - z + 1; this.rolled = false; this.setSection('break', z, 64); this.hist.splice(0, Math.max(0, this.hist.length - this.calm)); this.buildLen = 0; }
-      else if (k - this.secK >= 64 && isK) this.setSection(this.section === 'raw' ? 'drop' : 'raw', k, 64);
+      else if (k - this.secK >= this.secLen - 2) this.secLen += 32;
       return;
     }
     this.calm++; if (this.section === 'build') this.buildLen++;
