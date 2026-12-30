@@ -25,6 +25,8 @@ export function createCtx(THREE, canvas, tier) {
   // player interaction with the crowd (written by dance.js)
   U.uPl = { value:new THREE.Vector4(0,47,0,0) }; U.uDance = { value:new THREE.Vector4(0,0,0,0) }; U.uPit = { value:new THREE.Vector4(0,30,0,0) }; U.uSplit = { value:0 }; U.uWave = { value:new THREE.Vector2(0,0) }; U.uRain = { value:0 }; U.uSight = { value:new THREE.Vector4(0,0,0,0) };
   Object.assign(S, { rain:0, roar:0, roarNow:0, third:0, dance:0, danceAmt:0, ring:0, pit:{x:0,z:30,r:0,amt:0}, split:0, wave:{r:0,k:0}, sight:0 });
+  // kick engine (written by audio/main, read by show and fx): attack 0..1, sub sustain 0..1, build-up tension 0..1, kickroll 0..1; live = listening, lookAhead = sectionLen of a build is exact
+  Object.assign(S, { kickAtk:0, kickSub:0, hiRise:0, kickRoll:0, live:false, lookAhead:false });
   S.fill = 1; U.uLamps = { value:[0,1,2,3].map(() => new THREE.Vector4(0,0,0,0)) };
   U.uCam = { value:new THREE.Vector3() }; U.uFlash = { value:new THREE.Vector3() };
   return { scene, camera, renderer, Q, U, S };
@@ -32,7 +34,7 @@ export function createCtx(THREE, canvas, tier) {
 
 export function syncUniforms(ctx) {
   const { U, S, camera } = ctx;
-  for (const k of ['fire','strobe','kick','energy','mood','break','build','hands','phones','bands','dusk','dawn','walk','fill','leave']) if (!Number.isFinite(S[k])) S[k] = 0; // one bad value would black out the frame
+  for (const k of ['fire','strobe','kick','energy','mood','break','build','hands','phones','bands','dusk','dawn','walk','fill','leave','kickAtk','kickSub','hiRise','kickRoll']) if (!Number.isFinite(S[k])) S[k] = 0; // one bad value would black out the frame
   for (const c of [S.colA,S.colB,S.flash]) if (!Number.isFinite(c.r+c.g+c.b)) c.setRGB(0,0,0);
   U.uTime.value=S.time; U.uBeat.value=S.beat; U.uBeatPhase.value=S.beatPhase; U.uKick.value=S.kick; U.uEnergy.value=S.energy; U.uMood.value=S.mood;
   U.uFire.value=S.fire; U.uStrobe.value=S.calm?0:S.strobe; U.uBreak.value=S.break; U.uBuild.value=S.build; U.uHands.value=S.hands; U.uPhones.value=S.phones; U.uBands.value=S.bands;

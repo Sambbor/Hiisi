@@ -56,6 +56,7 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
   // --- audio
   let inside=false, loadingOwn=false; audio=await audioP;
   if(audio.canListenTab){ $('tab0').hidden=$('tab1').hidden=false; }
+  if(audio.canLookAhead){ $('look0l').hidden=$('look1l').hidden=false; }
   audio.onliveend=msg=>{ label(); say(msg||'Äänen kuuntelu päättyi.',6000); };
   const audioReady=()=>audio.ready.then(()=>{
     for(const select of trackMenus)select.disabled=false;
@@ -65,6 +66,9 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
   const vol=+store.get('vol',.85); $('vol').value=vol; audio.setVolume(vol);
   const setSync=ms=>{ ms=Math.max(-200,Math.min(200,Math.round(ms))); $('sync').value=ms; $('syncv').textContent=(ms>0?'+':'')+ms+' ms'; audio.setLiveLatency?.(ms/1000); store.set('sync',ms); };
   setSync(+store.get('sync','0')||0); $('sync').oninput=e=>setSync(+e.target.value);
+  let lookAheadPref=!!audio.canLookAhead&&store.get('lookahead','0')==='1';
+  const setLookAhead=(v,notify)=>{ lookAheadPref=!!v&&!!audio.canLookAhead; $('look0').checked=$('look1').checked=lookAheadPref; store.set('lookahead',lookAheadPref?1:0); if(notify&&audio.liveSource==='tab')say('Paina "Jaa välilehden ääni" uudelleen vaihtaaksesi 2,4 s synkkapuskurin tilaa.',6000); };
+  setLookAhead(lookAheadPref,false); $('look0').onchange=e=>setLookAhead(e.target.checked,false); $('look1').onchange=e=>setLookAhead(e.target.checked,true);
 
   // --- audience energy
   let mood=.2, awakeUntil=-1, combo=0, lastHitBeat=-9, hitT=0, bannerT=0; const cool={};
@@ -214,7 +218,7 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
     const own=!!audio.duration||audio.live, src=audio.liveSource;
     if(own&&songProgress!==null){ ++songRequest; songProgress=null; }
     syncMenus(audio.trackId);
-    $('track').textContent=src==='tab'?'Seurataan välilehden ääntä':src==='mic'?'Seurataan huoneen musiikkia':'Soi nyt: '+(audio.trackName||'Hiisi');
+    $('track').textContent=src==='tab'?(audio.lookAheadActive?'Seurataan välilehden ääntä (2,4 s synkka)':'Seurataan välilehden ääntä'):src==='mic'?'Seurataan huoneen musiikkia':'Soi nyt: '+(audio.trackName||'Hiisi');
     $('tempo').hidden=$('vibel').hidden=!own||!audio.setTempo;
     $('syncl').hidden=!audio.live;
     $('mic0').classList.toggle('on',src==='mic'); $('mic1').classList.toggle('on',src==='mic');
@@ -245,7 +249,7 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
     let sx=0,sy=0,sxy=0,sxx=0; taps.forEach((t,i)=>{ const y=t-taps[0]; sx+=i; sy+=y; sxy+=i*y; sxx+=i*i; }); retime({ bpm:60000/((k*sxy-sx*sy)/(k*sxx-sx*sx)), beatNow:true }); }
   $('t-half').onclick=()=>retime({factor:.5}); $('t-dbl').onclick=()=>retime({factor:2}); $('t-tap').onpointerdown=e=>{ e.preventDefault(); tap(e); }; $('t-tap').onclick=e=>{ if(e.detail===0)tap(e); };
   async function mic(){ rouse(); audio.unlock(); try{ await audio.listen(); if(night&&!inside)setNight(false); E.stop(); calmDown(); $('end').hidden=true; if(!inside)go(); label(); wasLocked=false; say('Kuunnellaan. Laita musiikki soimaan kaiuttimista, tahti löytyy muutamassa sekunnissa.',60000); } catch(e){ console.error(e); say(e.message||'Mikrofoni ei ole käytettävissä.',9000); } }
-  async function tab(){ rouse(); audio.unlock(); try{ await audio.listenTab({ liveSfx:true }); if(night&&!inside)setNight(false); E.stop(); calmDown(); $('end').hidden=true; if(!inside)go(); label(); wasLocked=false; say('Välilehden ääni yhdistetty! Laita musiikki soimaan, tahti löytyy muutamassa sekunnissa.',9000); } catch(e){ console.error(e); say(e.message||'Välilehden ääntä ei saatu käyttöön.',9000); } }
+  async function tab(){ rouse(); audio.unlock(); try{ await audio.listenTab({ liveSfx:true, lookAhead:lookAheadPref }); if(night&&!inside)setNight(false); E.stop(); calmDown(); $('end').hidden=true; if(!inside)go(); label(); wasLocked=false; if(audio.lookAheadFallback)say(audio.lookAheadFallback,9000); else if(audio.lookAheadActive)say('Droppi osuu -puskuri (2,4 s) päällä! Laita musiikki soimaan välilehdeltä.',9000); else say('Välilehden ääni yhdistetty! Laita musiikki soimaan, tahti löytyy muutamassa sekunnissa.',9000); } catch(e){ console.error(e); say(e.message||'Välilehden ääntä ei saatu käyttöön.',9000); } }
   $('mic0').onclick=$('mic1').onclick=mic;
   $('tab0').onclick=$('tab1').onclick=tab;
   $('builtin').onclick=()=>chooseTrack(audio.trackId);
@@ -253,11 +257,12 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
   // --- loop
   let st=null, last=performance.now(), prevBeat=-1, prevSec=''; S.time=20;
   function step(dt){
-    S.time+=dt; st=audio.state(); S.live=!!audio.live;
-    if(inside&&st.playing){ S.beat=st.beat; S.section=st.section; S.sectionBeat=st.sectionBeat; S.sectionLen=st.sectionLen||64; S.energy=st.energy; S.kickNow=st.kickNow; S.kick=st.kick; S.bpm=st.bpm; if(V.on&&(st.custom||st.live))party();
+    S.time+=dt; st=audio.state(); S.live=!!audio.live; S.lookAhead=!!audio.lookAheadActive;
+    if(inside&&st.playing){ S.beat=st.beat; S.section=st.section; S.sectionBeat=st.sectionBeat; S.sectionLen=st.sectionLen||64; S.energy=st.energy; S.kickNow=st.kickNow; S.kick=st.kick; S.bpm=st.bpm; S.kickAtk=st.kickAtk||0; S.kickSub=st.kickSub||0; S.hiRise=st.hiRise||0; S.kickRoll=st.kickRoll||0; if(V.on&&(st.custom||st.live))party();
       else if(M.sec&&(st.live||audio.soft)){ if(S.beat<M.b0-4)M.sec=''; else if(S.beat>=M.until){ if(M.sec==='build'){ M.sec='drop'; M.b0=Math.floor(S.beat); M.until=S.beat+32; } else M.sec=''; } if(M.sec){ S.section=M.sec; S.sectionBeat=Math.max(0,S.beat-M.b0); S.sectionLen=M.sec==='build'?16:64; S.energy=Math.max(S.energy,LVL[M.sec]*.85); } }
+      if(M.sec==='build'||(V.on&&V.sec==='build'))S.lookAhead=true;
       Z.update(dt); E.update(dt,st); }
-    else { S.beat+=dt*1.2; S.section=inside?S.section:'gate'; S.sectionBeat=S.beat%64; S.sectionLen=64; S.energy=.12; S.kickNow=false; S.kick*=Math.exp(-dt*6); }
+    else { S.beat+=dt*1.2; S.section=inside?S.section:'gate'; S.sectionBeat=S.beat%64; S.sectionLen=64; S.energy=.12; S.kickNow=false; S.kick*=Math.exp(-dt*6); S.kickAtk=S.kickSub=S.hiRise=S.kickRoll=0; }
     const bi=Math.floor(S.beat); S.newBeat=bi!==prevBeat; prevBeat=bi; S.beatInt=bi; S.beatPhase=S.beat-bi; const sb=Math.floor(S.sectionBeat); S.bar=sb>>2; S.newBar=S.newBeat&&(sb&3)===0;
     if(S.newBeat){ foh.tick(sb); foh.onBeat(); }
     S.break+=((S.section==='break'?1:0)-S.break)*Math.min(1,dt*2.5); S.build=S.section==='build'?Math.min(1,S.sectionBeat/S.sectionLen):0;

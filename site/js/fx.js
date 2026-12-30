@@ -1,5 +1,5 @@
 // Festival FX rig: owns all light/pyro meshes. show.js writes `fx.rig`; players call fx.trigger(), the desk also fx.hold() and fx.dropHit().
-import { noiseTexture, sat, clamp, hash } from './fx-util.js';
+import { noiseTexture, sat, clamp, hash, lerp, smooth } from './fx-util.js';
 import { createBeams } from './fx-beams.js';
 import { createLasers } from './fx-lasers.js';
 import { createFireworks } from './fx-pyro.js';
@@ -17,7 +17,9 @@ export function createFx(THREE,ctx,anchors){
   const beams=createBeams(THREE,ctx,anchors,com), lasers=createLasers(THREE,ctx,anchors,com,beams), jets=createJets(THREE,ctx,anchors,com), fw=createFireworks(THREE,ctx,anchors,com,beams), air=createAir(THREE,ctx,anchors,com,fw.rnd);
   const crowd=createCrowdFx(THREE,ctx,anchors,com,fw,air,beams);
   group.add(crowd.puffs,crowd.decals,beams.mesh,beams.flares,lasers.mesh,lasers.sheets,jets.mesh,fw.mesh,air.conf,air.embers); if(air.haze) group.add(air.haze);
-  const rig={ beam:{...BEAM0}, laser:{...LASER0}, sheet:{...SHEET0}, speed:1, master:1, embers:.5, haze:1, eyeIce:false };
+  const rig={ beam:{...BEAM0}, laser:{...LASER0}, sheet:{...SHEET0}, speed:1, master:1, embers:.5, haze:1, eyeIce:false,
+    // kick character: kOn = somebody drives S.kickAtk / S.kickSub, otherwise everything below stays neutral. roll, rollStep come from show.js, the beam* / laser* values are what the lamps get this frame
+    kOn:false, kAtk:0, kSub:0, duck:1, roll:0, rollStep:0, beamPunch:0, beamDuck:1, beamRoll:0, laserPunch:0, laserDuck:1, laserRoll:0 };
   const buf=new THREE.Vector2(), F=anchors.flames, X=anchors.co2, W=anchors.fireworks, byX=(a,b)=>a.x-b.x;
   const ymin=Math.min(...F.map(p=>p.y)), deckF=F.filter(p=>p.y<ymin+6).sort(byX), topF=F.filter(p=>p.y>=ymin+6).sort(byX), allF=F.slice().sort(byX), jetsX=X.slice().sort(byX), launch=W.slice().sort(byX);
   // mines & comets: antler tips (the most visible high points), else above the launch line
@@ -105,8 +107,16 @@ export function createFx(THREE,ctx,anchors){
     if(isHall){ gerbs(13,1.3); mines('all',1.35,0); } else { flames('all','deck',15,.5,0,0,true); mines('all',1.3,0); }
     co2('all',15,.38,0,0,true); }
 
+  // what kind of kick is hitting: snap from the attack, dark gaps after short gated kicks, full light under long distorted tails
+  const u01=v=>v>0?(v<1?v:1):0; let weight=0;
+  function kickFeel(dt){ const a=u01(S.kickAtk), s=u01(S.kickSub); if(a>0||s>0) rig.kOn=true;
+    rig.kAtk=rig.kOn?a:u01(S.kick); rig.kSub=rig.kOn?s:u01(S.kick)*u01(S.energy);
+    const on=S.live&&rig.kOn&&(S.section==='drop'||S.section==='drop2'||S.section==='raw');
+    const want=on&&!S.calm?Math.max(lerp(.16,1,smooth(.2,.65,rig.kSub)),rig.kAtk):1; rig.duck=Math.abs(want-rig.duck)<.002?want:rig.duck+(want-rig.duck)*(1-Math.exp(-dt*(want>rig.duck?70:24)));
+    weight+=((on?rig.kSub-.4:0)-weight)*(1-Math.exp(-dt*(S.calm?1:4))); } // slow breath of haze and embers
+
   let em=.5; const PL=['tunnel','sky','burst','cross'];
-  function update(dt){ dt=Math.min(dt,.1); com.uT.value+=dt; const b=S.sectionBeat; if(S.roarNow>0) breath(S.roarNow); 
+  function update(dt){ dt=Math.min(dt,.1); com.uT.value+=dt; const b=S.sectionBeat; if(S.roarNow>0) breath(S.roarNow); kickFeel(dt);
     let db=lastBeat===null?0:S.beat-lastBeat; lastBeat=S.beat; if(S.section==='gate'||db<0||db>1) db=dt*2; ph+=db*rig.speed;
     buf.set(1280,720); renderer.getDrawingBufferSize(buf); com.uCam.value.copy(camera.position); com.uPx.value=2/(camera.projectionMatrix.elements[5]*Math.max(240,buf.y));
     for(const k in P) if(k!=='n'&&k!=='blind'&&P[k]>0) P[k]=Math.max(0,P[k]-dt);
@@ -128,9 +138,11 @@ export function createFx(THREE,ctx,anchors){
     com.blinder=Math.max(bl,st*.75,out.swell*.35);
     if(ob) rig.beam=ob; if(ol) rig.laser=ol; const b2=b;
     crowd.update(dt,Math.min(1.2,rig.laser.int+rig.sheet.int)*(rig.laserMaster??master),out.fireX); rig.spot=crowd.spot; if(ol) rig.laserMaster=lasM;
+    const punch=rig.kOn&&!S.calm?rig.kAtk:0; // player pads stay clean: no ducking or chase under them
+    rig.beamPunch=ob?0:punch; rig.beamDuck=ob?1:rig.duck; rig.beamRoll=ob?0:rig.roll; rig.laserPunch=ol?0:punch; rig.laserDuck=ol?1:rig.duck; rig.laserRoll=ol?0:rig.roll;
     lasers.update(dt,rig,b2,ph,master); beams.update(dt,rig,b2,ph,rig.beamsOff&&!ob0?0:master); rig.beam=R; rig.laser=L;
     out.fire=jets.update(); out.fireX=jets.st.x; for(let i=0;i<jets.NG;i++){ const j=i*4,G=jets.glow,v=Math.min(1.3,G[j+3]); beams.setFlare(beams.extraBase+2+i,G[j],G[j+1],G[j+2],v<.03?0:9+5*v,.31*v,.092*v,.013*v,-1); } S.fireX=out.fireX;
-    fw.update(out.flash); air.update(); em+=(rig.embers-em)*(1-Math.exp(-dt)); air.uAmt.value=Math.min(1,em+out.fire*.8); air.uHz.value=rig.haze*(.25+.75*Math.min(1,rig.level??rig.master));
+    fw.update(out.flash); air.update(); em+=(rig.embers-em)*(1-Math.exp(-dt)); air.uAmt.value=sat(Math.min(1,em+out.fire*.8)+weight*.25); air.uHz.value=(1+.45*weight)*rig.haze*(.25+.75*Math.min(1,rig.level??rig.master));
     out.strobe=st; out.blinder=bl; out.bands=P.bands>0?Math.min(1,P.bands/1.5):0; out.phones=P.phones>0?Math.min(1,P.phones/2,(9-P.phones)/.8+.1):0; out.black=P.black>0?1:0; }
   return fx;
 }

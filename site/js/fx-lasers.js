@@ -1,5 +1,6 @@
 // Laser lines (min pixel width ribbons) and liquid-sky sheets.
 import { strip, inst, mesh, fract, hash, hash2, clamp, smooth, lerp } from './fx-util.js';
+import { rollDim } from './fx-beams.js';
 
 const VS=`attribute vec4 iA,iB,iC; uniform vec3 uCam; uniform float uPx; varying vec3 vP,vC,vD; varying float vA,vX;
 void main(){ float L=iA.w, x=position.x; x=x*x*.6+x*.4; vec3 P=iA.xyz+iB.xyz*L*x, q=uCam-P; float d=length(q);
@@ -82,20 +83,23 @@ export function createLasers(THREE,ctx,anchors,com,beams){
 
   function update(dt,R,b,ph,master){
     if(S.calm){ ph*=.35; b*=.35; } // slow pattern steps in calm mode
-    const r=R.laser, fn=LAS[r.pat]||LAS.fan, a=A.array,bb=B.array,c=C.array; li+=(r.int-li)*(1-Math.exp(-dt*(S.calm?2.5:r.int>li?40:16)));
+    const r=R.laser, fn=LAS[r.pat]||LAS.fan, a=A.array,bb=B.array,c=C.array;
+    const roll=S.calm?0:R.laserRoll||0, step=R.rollStep||0, duck=S.calm?1:lerp(1,R.laserDuck??1,.7), tgt=r.int+(Math.max(r.int,.8)-r.int)*roll; // lasers keep a little more floor than the beams
+    li+=(tgt-li)*(1-Math.exp(-dt*(S.calm?2.5:tgt>li?40:16)));
     let gate=1; if(!S.calm){ if(r.gate==='kick') gate=.15+.85*Math.exp(-fract(b)*2.2); else if(r.gate==='half') gate=fract(b)<.5?1:0; else if(r.gate==='off') gate=fract(b)>=.5?1:0; else if(r.gate==='q') gate=fract(b*2)<.5?1:.0; else if(r.gate==='offhit') gate=Math.exp(-fract(b+.5)*5.5); else if(r.gate==='both') gate=Math.exp(-fract(b*2)*2.6)*(fract(b)<.5?.75:1.1); }
-    const I=li*gate*(R.laserMaster??master)*1.05, A1=S.colA,B1=S.colB;
-    for(let e=0;e<E;e++){ const q=em[e], on=r.sel==='top'?q.top:r.sel==='low'?!q.top:r.sel==='alt'?(q.i&1):r.sel==='outer'?Math.abs(q.u)>.5:r.sel==='swap'?((q.i+Math.floor(b/2))&1):1; let sum=0,cr=0,cg=0,cb=0;
+    if(roll>0) gate+=(1-gate)*roll;
+    const I=li*gate*(R.laserMaster??master)*1.05*duck*(1+.2*(S.calm?0:R.laserPunch||0)), A1=S.colA,B1=S.colB;
+    for(let e=0;e<E;e++){ const q=em[e], on=r.sel==='top'?q.top:r.sel==='low'?!q.top:r.sel==='alt'?(q.i&1):r.sel==='outer'?Math.abs(q.u)>.5:r.sel==='swap'?((q.i+Math.floor(b/2))&1):1, w0=on?1:0, lit=roll>0?lerp(w0,rollDim((q.i+.5)/E*2-1,step),roll):w0; let sum=0,cr=0,cg=0,cb=0;
       for(let j=0;j<J;j++){ fn(o,q,j,J,ph,r.p,E); const l=1/(Math.hypot(o[0],o[1],o[2])||1), i=(e*J+j)*4, dy=o[1]*l;
         a[i]=q.x;a[i+1]=q.y;a[i+2]=q.z;a[i+3]=dy<-.005?Math.min(r.len,(q.y-.2)/-dy):r.len; bb[i]=o[0]*l;bb[i+1]=dy;bb[i+2]=o[2]*l;bb[i+3]=r.width;
         let k; switch(r.col){ case 'a':k=0;break; case 'b':k=1;break; case 'line':k=j&1;break; case 'emit':k=q.i&1;break; case 'side':k=q.u<0?0:1;break; case 'grad':k=J>1?j/(J-1):0;break; case 'swap':k=(q.i+Math.floor(b/2))&1;break; default:k=q.i&1; }
-        let R1=A1.r+(B1.r-A1.r)*k,G1=A1.g+(B1.g-A1.g)*k,Bl=A1.b+(B1.b-A1.b)*k; const w=r.white; R1+=(1-R1)*w;G1+=(1-G1)*w;Bl+=(1-Bl)*w; const v=on?I*o[3]:0;
+        let R1=A1.r+(B1.r-A1.r)*k,G1=A1.g+(B1.g-A1.g)*k,Bl=A1.b+(B1.b-A1.b)*k; const w=r.white; R1+=(1-R1)*w;G1+=(1-G1)*w;Bl+=(1-Bl)*w; const v=lit>0?I*(roll>0?lerp(o[3],1,roll):o[3])*lit:0;
         c[i]=R1*v;c[i+1]=G1*v;c[i+2]=Bl*v;c[i+3]=j; sum+=v;cr+=R1*v;cg+=G1*v;cb+=Bl*v; }
       const f=Math.min(1,sum/J/2)/(sum||1)*.9; beams.setFlare(beams.laserBase+e,q.x,q.y,q.z,sum<.02?0:2.8,cr*f,cg*f,cb*f,.8); }
     A.needsUpdate=B.needsUpdate=C.needsUpdate=true;
     const h=R.sheet, sf=SHEET[h.pat]||SHEET.off; let any=0;
     for(let k=0;k<K;k++){ const i=k*4; s.on=0;s.mode=0;s.wave=0;s.wf=3;s.slice=0;s.sp=0;s.c=k&1;s.spread=.8; sf(s,k,pick[k],ph); const e=pick[k];
-      const L=s.on*h.int; lev[k]+=(L-lev[k])*(1-Math.exp(-dt*(S.calm?2:12))); const v=lev[k]*(R.sheetMaster??master)*(h.gate&&!S.calm?.2+.8*Math.exp(-fract(b)*2):1); if(v>.003)any=1;
+      const L=s.on*h.int; lev[k]+=(L-lev[k])*(1-Math.exp(-dt*(S.calm?2:12))); const v=lev[k]*(R.sheetMaster??master)*duck*(h.gate&&!S.calm?.2+.8*Math.exp(-fract(b)*2):1); if(v>.003)any=1;
       const kk=h.col==='a'?0:h.col==='b'?1:s.c, w=h.white;
       if(s.on){ sA.array[i]=e.x;sA.array[i+1]=e.y;sA.array[i+2]=e.z;sA.array[i+3]=130; sB.array[i]=s.dx;sB.array[i+1]=s.dy;sB.array[i+2]=s.dz;sB.array[i+3]=s.spread;
         sN.array[i]=s.nx;sN.array[i+1]=s.ny;sN.array[i+2]=s.nz;sN.array[i+3]=s.mode; sD.array[i]=s.slice;sD.array[i+1]=ph*.7+k;sD.array[i+2]=s.wf;sD.array[i+3]=s.sp; sC.array[i+3]=s.wave; }

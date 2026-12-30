@@ -1,5 +1,5 @@
 // Moving-head beams (instanced volumetric ribbons) and source flares.
-import { strip, inst, mesh, fract, hash, hash2, smooth } from './fx-util.js';
+import { strip, inst, mesh, fract, hash, hash2, smooth, clamp } from './fx-util.js';
 
 const VS=`attribute vec4 iA,iB,iC; uniform vec3 uCam; uniform float uPx; varying vec3 vP,vC,vD; varying float vA,vW,vX,vG;
 void main(){ float L=iA.w, x=position.x; vec3 P=iA.xyz+iB.xyz*L*x; float w=(.20+.0195*L*x)*iB.w; vec3 q=uCam-P; float d=length(q);
@@ -69,12 +69,17 @@ export const DIM={
   breathe:(h,b)=>.35+.65*(.5+.5*Math.sin(b*.39+h.u*3+h.g)),
 };
 
+// kick-driven dimmers that get the extra attack snap
+const SNAP={ kick:1, stac:1, gate:1, chase:1, chaseFast:1, groups:1, outward:1, inward:1, alt:1 };
+// Kickroll chase, one step per hit: 8 columns left to right, then 4 rings outward. u = rank of the fixture in its row, -1..1
+export function rollDim(u,step){ const s=step%12, d=s<8?s-clamp(Math.floor((u*.5+.5)*8),0,7):s-8-clamp(Math.floor(Math.abs(u)*4),0,3); return d===0?1:d===1?.3:.03; }
+
 export function createBeams(THREE,ctx,anchors,com){
   const { Q,S }=ctx, src=anchors.heads, N=Math.min(Q.beams,src.length), T=N+3; // +2 eye beams, +1 followspot
   const heads=[]; let mx=1; for(const h of src) mx=Math.max(mx,Math.abs(h.p.x));
   const ys=src.map(h=>h.p.y).sort((a,b)=>a-b), y1=ys[(ys.length*.34)|0], y2=ys[(ys.length*.68)|0];
   for(let i=0;i<N;i++){ const h=src[Math.floor((i+.5)*src.length/N)]; const g=h.p.y<=y1?0:h.p.y<=y2?1:2; heads.push({src:h.row==='antler'?h.p:null,x:h.p.x,y:h.p.y,z:h.p.z,nx:h.n.x,ny:h.n.y,nz:h.n.z,u:h.p.x/mx,g,k:i,o:0}); }
-  for(let g=0;g<3;g++) heads.filter(h=>h.g===g).sort((a,b)=>a.x-b.x).forEach((h,i)=>h.o=i);
+  for(let g=0;g<3;g++) heads.filter(h=>h.g===g).sort((a,b)=>a.x-b.x).forEach((h,i,a)=>{ h.o=i; h.r=(i+.5)/a.length*2-1; });
   const eye=i=>{ const e=anchors.eyes?.[i]; return {ref:e,x:e?e.x:(i?2.6:-2.6),y:e?e.y:26,z:e?e.z:0,u:i?.05:-.05,g:3,k:N+i,o:i}; };
   heads.push(eye(0),eye(1),{x:38,y:16,z:60,u:.6,g:4,k:N+2,o:0});
   const cur=new Float32Array(T*3), mid=new Float32Array(T*3), lev=new Float32Array(T);
@@ -101,11 +106,14 @@ export function createBeams(THREE,ctx,anchors,com){
   function update(dt,R,b,ph,master){
     if(S.calm){ ph*=.5; b*=.25; }
     const cam=com.uCam.value, r=R.beam, aim=AIM[r.aim]||AIM.up, aim2=r.aim2?AIM[r.aim2]:null, dim=DIM[r.dim]||DIM.all;
-    const k1=1-Math.exp(-dt*r.rate*1.7), dn=S.calm?2.2:r.decay, up=S.calm?3:60, a=A.array,bb=B.array,cc=C.array;
+    const k1=1-Math.exp(-dt*r.rate*1.7), dn=S.calm?2.2:r.decay*(1+(R.beamRoll||0)), a=A.array,bb=B.array,cc=C.array;
+    const snap=S.calm||!SNAP[r.dim]?0:R.beamPunch||0, roll=S.calm?0:R.beamRoll||0, step=R.rollStep||0, up=S.calm?3:60+200*snap, mB=master*(S.calm?1:R.beamDuck??1);
     for(const h of heads) if(h.src){ h.x=h.src.x; h.y=h.src.y; h.z=h.src.z; } // fixtures on the moving antlers
     for(let i=0;i<T;i++){ const h=heads[i], j=i*4, q=i*3; let L, w=r.width, white=r.white;
       if(i<N){ (aim2&&h.g===r.g2?aim2:aim)(o,h,ph);
         L=dim(h,b,S,r.roll)*r.int*(h.g===0?r.g0:h.g===1?r.gm:r.gt);
+        if(snap>0) L=L*(1+.32*snap)+r.int*(h.g===0?r.g0:h.g===1?r.gm:r.gt)*.06*snap;
+        if(roll>0) L+=(rollDim(h.r,step)*Math.max(r.int,.8)-L)*roll;
       } else if(i===N+2){ const p=R.spot; h.x=(p?p.side:1)*38; h.y=16.5; h.z=60; o[0]=(p?p.x:0)-h.x; o[1]=.1-h.y; o[2]=(p?p.z:0)-h.z; L=p?p.lv*.85:0; w=1.25; white=0; }
       else { const s=i-N?1:-1; if(h.ref){ h.x=h.ref.x;h.y=h.ref.y;h.z=h.ref.z; } // Hiisi's eyes: two heavy searchlights
         o[0]=Math.sin(ph*.17)*22+s*7-h.x; o[1]=2-h.y; o[2]=46+12*Math.sin(ph*.23); L=r.eyes*1.2; w=1.9; white=0; }
@@ -113,7 +121,7 @@ export function createBeams(THREE,ctx,anchors,com){
       for(let e=0;e<3;e++){ mid[q+e]+=(o[e]*l-mid[q+e])*k1; cur[q+e]+=(mid[q+e]-cur[q+e])*k1; }
       if(i===N+2){ cur[q]=o[0];cur[q+1]=o[1];cur[q+2]=o[2]; }
       const n=1/Math.max(1e-4,Math.hypot(cur[q],cur[q+1],cur[q+2])), dx=cur[q]*n,dy=cur[q+1]*n,dz=cur[q+2]*n;
-      lev[i]+=(L-lev[i])*(1-Math.exp(-dt*(L>lev[i]?up:dn))); const isSpot=i===N+2, v=lev[i]*(i<N?master:isSpot?1:(R.eyeMaster??master));
+      lev[i]+=(L-lev[i])*(1-Math.exp(-dt*(L>lev[i]?up:dn))); const isSpot=i===N+2, v=lev[i]*(i<N?mB:isSpot?1:(R.eyeMaster??master));
       let len=r.len; if(dy<-.01) len=Math.min(len,(h.y-.3)/-dy);
       if(i<N) colour(r.col,h,b,white); else if(i===N+2){ c[0]=1;c[1]=.88;c[2]=.70; } else { c[0]=1;c[1]=.12;c[2]=.02; if(R.eyeIce){c[0]=.25;c[1]=.7;c[2]=1;} }
       a[j]=h.x;a[j+1]=h.y;a[j+2]=h.z;a[j+3]=len; bb[j]=dx;bb[j+1]=dy;bb[j+2]=dz;bb[j+3]=w;

@@ -6,6 +6,7 @@ const TRACKS = [
   { id: 'routa', title: 'Routa', bpm: 154, v: 3 },
 ];
 const RATE = 44100, KICK_TAU = .095, LOOKAHEAD = 3.2;
+const LOOKAHEAD_SEC = 2.4, ATK_TAU = .075, ROLL_TAU = .35;
 const FOH_PLACE = { low: .5, mid: .5, high: 0, music: .96, verb: .1, crowd: .95 };
 const PLACES = {   // eq: lowshelf 90 Hz, peak 900 Hz, highshelf 5 kHz (dB); music, reverb and crowd levels
   crowd: { low: 1.5, mid: 0,    high: -1,  music: 1,   verb: .07, crowd: 1 },
@@ -26,7 +27,12 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   let N = null;                                  // graph nodes
   let mode = 'built', running = false, paused = false, pendingStart = null, volume = 1, place = 'crowd';
   let prev = null, cur = null, next = null, orderIdx = 0, queuedName = null, custom = null, gen = 0;
-  const st = { playing:false, beat:0, section:'intro', sectionBeat:0, sectionLen:64, kick:0, kickNow:false, energy:0, bpm:150, custom:false, progress:0, live:false, locked:false, level:0 };
+  const st = { playing:false, beat:0, section:'intro', sectionBeat:0, sectionLen:64, kick:0, kickNow:false,
+    kickAtk:0, kickSub:0, hiRise:0, kickRoll:0, energy:0, bpm:150, custom:false, progress:0, live:false, locked:false, level:0 };
+  function clearPulse() {
+    st.kickNow = false;
+    st.kick = st.kickAtk = st.kickSub = st.hiRise = st.kickRoll = 0;
+  }
 
   // ---------- loading (starts at once, no AudioContext needed) ----------
   const report = (p, label) => { if (onProgress) onProgress(clamp(p, 0, 1), label); };
@@ -240,6 +246,7 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
     const i = Math.max(0, ORDER.indexOf(section)); cur = playSeg(section, ctx.currentTime + .12, 0, i); orderIdx = i; prev = next = null; queuedName = null;
   }
   function stopAll(f = .25) {
+    lastKickT = lastRollT = -9;
     if (!ctx) return; const t = ctx.currentTime;
     for (const e of [prev, cur, next]) if (e) { e.g.gain.cancelScheduledValues(0); e.g.gain.setTargetAtTime(0, t, f / 4); if (e.th) { e.th.gain.cancelScheduledValues(0); e.th.gain.value = 0; } try { e.src.stop(t + f * 2); } catch (x) {} }
     prev = cur = next = null; queuedName = null;
@@ -321,7 +328,7 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   }
   function useBuiltIn(section) { if (mode === 'built' && running && !section) return; stopLive(); section = section || 'break'; stopAll(.5); custom = null; if (api.isReady && ctx) start(section); }
 
-  // ---------- live listening: microphone or browser tab/system audio (analysed only, never routed to speakers or stored) ----------
+  // ---------- live listening: only a verified, locally muted tab may play back ----------
   let live = null, liveGen = 0, liveLatency = 0;
   function setLiveLatency(sec) {
     liveLatency = clamp(Number(sec) || 0, -.25, .25);
@@ -335,17 +342,38 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
     preferCurrentTab: false, selfBrowserSurface: 'exclude', systemAudio: 'include', surfaceSwitching: 'include',
   };
   const TAB_FALLBACK = { video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } };
+  const DELAYED_TAB = { ...TAB_CONSTRAINTS, systemAudio: 'exclude',
+    audio: { ...TAB_CONSTRAINTS.audio, suppressLocalAudioPlayback: true } };
+  const DELAYED_FALLBACK = { video: true, audio: DELAYED_TAB.audio };
+  const NO_DELAY = 'Täydellinen synkka toimii vain yksittäisellä selainvälilehdellä (koko näytön ääni kiertäisi). Käytetään välitöntä seurantaa.';
   const canTab = () => !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
-  async function listen({ source = 'mic', onLevel = null, liveSfx, latency = null } = {}) {   // call from a click; latency = extra seconds if visuals run late (+) or early (-)
+  const canDelay = () => canTab() && !!navigator.mediaDevices.getSupportedConstraints?.()?.suppressLocalAudioPlayback;
+  function safeTab(audioTrack, videoTracks) {
+    const a = audioTrack.getSettings?.();
+    if (a?.suppressLocalAudioPlayback === false) return false;
+    let browser = a?.displaySurface === 'browser';
+    if (a?.displaySurface && !browser) return false;
+    for (const track of videoTracks) {
+      const surface = track.getSettings?.()?.displaySurface;
+      if (surface && surface !== 'browser') return false;
+      if (surface === 'browser') browser = true;
+    }
+    return browser;
+  }
+  async function listen({ source = 'mic', onLevel = null, liveSfx, latency = null, lookAhead = false } = {}) {
     const isTab = source === 'tab', g = ++liveGen, md = navigator.mediaDevices;
+    const delayed = isTab && lookAhead && canDelay();
     if (liveSfx === undefined) liveSfx = isTab;
     if (isTab ? !canTab() : !md || !md.getUserMedia) throw new FriendlyError(isTab ? NO_TAB : NO_MIC);
     if (!isTab) session('play-and-record');
     let stream, c = null;
     if (isTab) {
       try {
-        try { stream = await md.getDisplayMedia(TAB_CONSTRAINTS); }
-        catch (e) { if (e && (e.name === 'OverconstrainedError' || e.name === 'TypeError')) stream = await md.getDisplayMedia(TAB_FALLBACK); else throw e; }
+        try { stream = await md.getDisplayMedia(delayed ? DELAYED_TAB : TAB_CONSTRAINTS); }
+        catch (e) {
+          if (e?.name !== 'OverconstrainedError' && e?.name !== 'TypeError') throw e;
+          stream = await md.getDisplayMedia(delayed ? DELAYED_FALLBACK : TAB_FALLBACK);
+        }
       } catch (e) {
         const n = e && e.name;
         throw new FriendlyError(n === 'NotAllowedError' || n === 'AbortError'
@@ -366,67 +394,186 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
     const audioStream = isTab ? new MediaStream([audioTrack]) : stream;
     const kill = () => {
       stream.getTracks().forEach(t => t.stop());
-      if (audioStream !== stream) audioStream.getTracks().forEach(t => t.stop());
       if (c) c.close().catch(() => {});
     };
     if (g !== liveGen) { kill(); return false; }
     try {
       c = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); c.resume().catch(() => {});   // own context: runs at the capture rate
       const src = c.createMediaStreamSource(audioStream), mute = c.createGain(); mute.gain.value = 0; mute.connect(c.destination);
-      const set = audioTrack.getSettings ? audioTrack.getSettings() : {};
+      const set = audioTrack.getSettings?.() || {};
       const baseLat = isTab ? clamp((set.latency || .008) + .008, .005, .12) : clamp((set.latency || .01) + .018, .01, .15);
       const L = { source: isTab ? 'tab' : 'mic', ctx: c, kill, tk: new LiveTracker(), src, node: null, onLevel, liveSfx, baseLat: baseLat + (Number(latency) || 0), lat: 0, o1: 1e9, o2: 1e9, oT: 0, disp: 0, last: 0, kT: -9, kV: 0, lvT: 0, lockSeen: 0 };
-      const feed = (f, n) => { L.tk.push(f, n); const p = performance.now() / 1000, o = p - L.tk.time; if (p - L.oT > 2.5) { L.oT = p; L.o2 = L.o1; L.o1 = o; } else if (o < L.o1) L.o1 = o; if (L.onLevel && p - L.lvT > .06) { L.lvT = p; L.onLevel(L.tk.level, L.tk.locked); } };
+      const feed = (f, n) => {
+        for (let i = 0; i + 5 < n; i += 6) {
+          L.tk.frame(f, i);
+          if (L.history) L.history.record(L.tk);
+        }
+        const p = performance.now() / 1000, o = p - L.tk.time;
+        if (p - L.oT > 2.5) { L.oT = p; L.o2 = L.o1; L.o1 = o; } else if (o < L.o1) L.o1 = o;
+        if (L.onLevel && p - L.lvT > .06) { L.lvT = p; L.onLevel(L.tk.level, L.tk.locked); }
+      };
       try {
-        const code = `const FE=${frontEnd.toString().replace(/^export\s+/, '')};registerProcessor('hiisi-mic',class extends AudioWorkletProcessor{constructor(){super();this.f=FE(sampleRate);this.o=new Float32Array(64);this.b=[];this.z=new Float32Array(128);}process(i){const c=i[0]&&i[0][0]||this.z,k=this.f.push(c,this.o);for(let q=0;q<k;q++)this.b.push(this.o[q]);if(this.b.length>=12){const m=Float32Array.from(this.b);this.b.length=0;this.port.postMessage(m,[m.buffer]);}return true;}});`;
+        const code = `const FE=${frontEnd.toString().replace(/^export\s+/, '')};
+          registerProcessor('hiisi-mic', class extends AudioWorkletProcessor {
+            constructor() {
+              super(); this.f = FE(sampleRate); this.o = new Float32Array(64);
+              this.b = []; this.z = new Float32Array(128); this.started = false;
+            }
+            process(inputs) {
+              const samples = inputs[0]?.[0];
+              if (!this.started) {
+                if (!samples) return true;
+                this.port.postMessage(currentFrame / sampleRate);
+                this.started = true;
+              }
+              const count = this.f.push(samples || this.z, this.o);
+              for (let q = 0; q < count; q++) this.b.push(this.o[q]);
+              if (this.b.length >= 12) {
+                const m = Float32Array.from(this.b); this.b.length = 0;
+                this.port.postMessage(m, [m.buffer]);
+              }
+              return true;
+            }
+          });`;
         const u = URL.createObjectURL(new Blob([code], { type: 'text/javascript' })); try { await c.audioWorklet.addModule(u); } finally { URL.revokeObjectURL(u); }
-        L.node = new AudioWorkletNode(c, 'hiisi-mic', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' }); L.node.port.onmessage = e => { if (live === L) feed(e.data, e.data.length); };
+        L.node = new AudioWorkletNode(c, 'hiisi-mic', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+        L.node.port.onmessage = e => {
+          if (live !== L) return;
+          if (typeof e.data === 'number') L.start = e.data;
+          else feed(e.data, e.data.length);
+        };
       } catch (e) {   // worklet blocked: older node on the main thread (1 input channel downmixes stereo to mono)
-        const fe = frontEnd(c.sampleRate), out = new Float32Array(256); L.node = c.createScriptProcessor(512, 1, 1); L.baseLat += 512 / c.sampleRate; L.node.onaudioprocess = ev => { const k = fe.push(ev.inputBuffer.getChannelData(0), out); if (live === L) feed(out, k); };
+        const fe = frontEnd(c.sampleRate), out = new Float32Array(256); L.node = c.createScriptProcessor(512, 1, 1);
+        L.baseLat += 512 / c.sampleRate;
+        L.node.onaudioprocess = ev => { const k = fe.push(ev.inputBuffer.getChannelData(0), out); if (live === L) feed(out, k); };
       }
       if (g !== liveGen) { kill(); return false; }
       L.lat = L.baseLat + liveLatency;
-      src.connect(L.node).connect(mute); stopLive(); liveGen = g; pendingStart = null; stopAll(.4); custom = null; mode = 'live'; paused = false; running = true; live = L; session(isTab ? 'playback' : 'play-and-record'); if (ctx) ctx.resume().catch(() => {}); crowdNow.t = 0; crowd();
+      L.fallback = null;
+      if (delayed && safeTab(audioTrack, videoTracks)) {
+        L.history = new LiveHistory();
+        L.delayNode = c.createDelay(3.2);
+        L.delayNode.delayTime.value = LOOKAHEAD_SEC;
+        L.playGain = c.createGain();
+        L.trim = Number(latency) || 0;
+        const check = () => {
+          if (live === L && L.history && !safeTab(audioTrack, videoTracks)) {
+            disconnectPlayback(L);
+            L.fallback = NO_DELAY;
+          }
+        };
+        for (const track of stream.getTracks()) {
+          track.addEventListener?.('configurationchange', check);
+          track.addEventListener?.('unmute', check);
+        }
+      } else if (lookAhead) {
+        L.fallback = delayed ? NO_DELAY : 'Selain ei tue välilehden viivästettyä toistoa. Käytetään välitöntä seurantaa.';
+      }
+      stopLive(); liveGen = g; pendingStart = null; stopAll(.4); custom = null; mode = 'live'; paused = false; running = true; live = L;
+      session(isTab ? 'playback' : 'play-and-record');
+      L.start = c.currentTime;
+      src.connect(L.node).connect(mute);
+      if (L.history) {
+        fadeIn(L, LOOKAHEAD_SEC);
+        src.connect(L.delayNode).connect(L.playGain).connect(c.destination);
+      }
+      if (ctx) ctx.resume().catch(() => {}); crowdNow.t = 0; crowd();
       const onEnd = () => { if (live === L) { stopListening(); if (api.onliveend) api.onliveend(isTab ? 'Välilehden äänen jako päättyi.' : 'Mikrofoni irtosi, joten kuuntelu loppui.'); } };
       audioTrack.onended = onEnd; for (const vt of videoTracks) vt.onended = onEnd;
       return true;
-    } catch (e) { kill(); if (!live) session('playback'); console.error(e); throw new FriendlyError('Kuuntelua ei saatu käyntiin. Kokeile toista selainta.'); }
+    } catch (e) { if (live?.ctx === c) stopLive(); else kill(); if (!live) session('playback'); console.error(e); throw new FriendlyError('Kuuntelua ei saatu käyntiin. Kokeile toista selainta.'); }
   }
-  const listenTab = ({ onLevel = null, liveSfx = true, latency = null } = {}) => listen({ source: 'tab', onLevel, liveSfx, latency });
+  const listenTab = ({ onLevel = null, liveSfx = true, latency = null, lookAhead = false } = {}) => listen({ source: 'tab', onLevel, liveSfx, latency, lookAhead });
   const session = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch (e) {} };
-  function stopLive() { liveGen++; if (!live) return; const L = live; live = null; if (L.node) { L.node.onaudioprocess = null; if (L.node.port) L.node.port.onmessage = null; try { L.src.disconnect(); L.node.disconnect(); } catch (e) {} } L.kill(); running = false; st.live = st.locked = false; st.level = 0; if (mode === 'live') mode = 'built'; session('playback'); }
+  function fadeIn(L, delay = 0) {
+    const g = L.playGain.gain, t = L.ctx.currentTime;
+    g.cancelScheduledValues(t); g.value = 0;
+    g.setValueAtTime(0, t + delay);
+    g.linearRampToValueAtTime(1, t + delay + .04);
+  }
+  function disconnectPlayback(L) {
+    if (!L.playGain) return;
+    L.playGain.gain.cancelScheduledValues(0);
+    L.playGain.gain.value = 0;
+    L.playGain.disconnect();
+    L.delayNode.disconnect();
+    L.src.disconnect(L.delayNode);
+    L.playGain = L.delayNode = L.history = null;
+  }
+  function stopLive() {
+    liveGen++; if (!live) return;
+    const L = live; live = null;
+    try {
+      disconnectPlayback(L);
+      L.node.onaudioprocess = null;
+      if (L.node.port) L.node.port.onmessage = null;
+      L.src.disconnect(); L.node.disconnect();
+    } finally { L.kill(); }
+    running = false; st.live = st.locked = false; st.level = 0; clearPulse();
+    if (mode === 'live') mode = 'built';
+    session('playback');
+  }
   function stopListening(section = 'break') { if (!live) { liveGen++; return; } stopLive(); if (api.isReady) start(section); }
   function liveState() {
-    const L = live, k = L.tk, p = performance.now() / 1000, dt = L.last ? Math.max(0, p - L.last) : 0; L.last = p; if (paused) { st.playing = false; st.kick = 0; return st; }
+    const L = live, k = L.tk, p = performance.now() / 1000, dt = L.last ? Math.max(0, p - L.last) : 0;
+    L.last = p;
+    if (paused) { st.playing = false; clearPulse(); return st; }
+    if (L.history) {
+      // Both branches share this clock. Input and analysis latency cancel out.
+      const c = L.ctx, output = (c.outputLatency || 0) + (c.baseLatency || 0);
+      L.now = c.currentTime - L.start - output - LOOKAHEAD_SEC + liveLatency + L.trim;
+      L.history.read(st, L.now, k.n);
+      L.disp = st.beat;
+      return st;
+    }
     const run = k.n > 0, s = run ? Math.min(p - Math.min(L.o1, L.o2) + L.lat, k.time + .6) : 0, target = k.beatAt(s), was = Math.floor(L.disp), step = dt / k.P; let err = target - (L.disp + step);
     if (run && k.locked && k.lockT !== L.lockSeen) { L.lockSeen = k.lockT; if (err > 0) { L.disp += Math.min(err, 1.5); err = target - L.disp - step; } }   // new song: one jump forward
     L.disp += step + (err > 3 ? err : clamp(err * Math.min(1, dt * 5), -.3 * step, .3 * step));
     const kicky = k.locked && (k.section === 'drop' || k.section === 'raw' || k.section === 'drop2' || k.rolled) && k.lastKickK >= was - 2; let fire = 0; if (kicky && Math.floor(L.disp) > was) fire = 1; const soft = k.locked && k.soft; L.now = s; if (soft && Math.floor(L.disp) > was && ((Math.floor(L.disp) - k.secK) & 1) === 0) fire = clamp(.25 + .5 * k.energy, .25, .7);   // calm song: soft pulse on 1 and 3
     for (let i = 0; i < k.events.length; i++) { const e = k.events[i]; if (s - e.t > .3 || soft) continue; if (kicky) { const x = k.beatAt(e.t); if (Math.abs(x - Math.round(x)) * k.P < .07 || e.ls < k.kick * .5 || e.v < .6) continue; fire = Math.max(fire, .8); } else if (k.locked ? e.ls > k.kick * .45 && e.v > .5 : e.v > .6 && e.ls > .25 && k.sound) fire = Math.max(fire, clamp(.35 + .65 * e.v, 0, 1)); } k.events.length = 0;
     st.kickNow = fire > 0 && p - L.kT > .06; if (st.kickNow) { L.kT = p; L.kV = fire; } st.kick = L.kV * Math.exp(-(p - L.kT) / KICK_TAU);
+    st.kickAtk = k.kickAtk; st.kickSub = k.kickSub; st.hiRise = k.hiRise; st.kickRoll = k.kickRoll;
     st.playing = true; st.custom = false; st.live = true; st.locked = k.locked; st.level = k.level; st.bpm = k.locked ? 60 / k.P : 150; st.beat = L.disp; st.section = k.section; st.sectionBeat = Math.max(0, L.disp - k.secK); st.sectionLen = k.secLen; st.progress = Math.min(1, st.sectionBeat / k.secLen); st.energy = k.intensity(Math.min(dt, .1), st.sectionBeat); return st;
   }
 
   // ---------- per-frame state (no allocations) ----------
-  let lastKickT = -9, lastKickV = 0, lastKickId = -1;
+  let lastKickT = -9, lastKickV = 0, lastRollT = -9;
+  function trackHit(t, at, v, gap) {
+    lastKickT = at; lastKickV = v;
+    if (gap < .65) lastRollT = at;
+    if (t - at < .15) st.kickNow = true;
+  }
   function state() {
     if (live) return liveState();
     st.kickNow = false; st.playing = running && !paused && !!ctx && ctx.state === 'running'; st.custom = mode === 'custom';
-    if (!ctx || !cur) { st.kick = 0; st.playing = false; return st; }
+    if (!ctx || !cur) { clearPulse(); st.playing = false; return st; }
     const t = audible(); advance(ctx.currentTime);
     const e = prev && t < (cur.at ?? cur.t0) ? prev : cur, bt = 60 / (st.bpm = mode === 'custom' && custom ? custom.bpm : e.bpm);
     if (mode === 'built') {
       const sb = Math.max(0, (t - e.t0) / bt); st.section = ALIAS[e.name] || e.name; st.seg = e.name; st.idx = e.idx; st.ended = loopTo < 0 && !next && sb >= e.len; st.sectionLen = e.len; st.sectionBeat = sb; st.beat = e.beat0 + sb; st.progress = Math.min(1, sb / e.len);
-      while (t >= e.t0 && e.kp < e.kicks.length && e.kicks[e.kp] <= sb && e.kicks[e.kp] < e.cut) { lastKickT = e.t0 + e.kicks[e.kp] * bt; lastKickV = e.vel[e.kp]; if (t - lastKickT < .15) st.kickNow = true; e.kp++; }
+      while (t >= e.t0 && e.kp < e.kicks.length && e.kicks[e.kp] <= sb && e.kicks[e.kp] < e.cut) {
+        const q = e.kp++;
+        trackHit(t, e.t0 + e.kicks[q] * bt, e.vel[q], q ? e.kicks[q] - e.kicks[q - 1] : 1);
+      }
       const b = sb / 4, i = Math.min(e.energy.length - 1, b | 0), j = Math.min(e.energy.length - 1, i + 1); st.energy = e.energy[i] + (e.energy[j] - e.energy[i]) * Math.min(1, b - i);
     } else {
       const pos = Math.max(0, t - e.t0 + e.off), b = beatAt(pos), S = custom.sections, K = custom.kicks; st.beat = Math.max(0, b); st.progress = pos / custom.duration;
       while (e.sp + 1 < S.length && S[e.sp + 1].b0 <= b) e.sp++; const s = S[e.sp]; st.section = s.name; st.sectionBeat = Math.max(0, b - s.b0); st.sectionLen = s.b1 - s.b0;
       if (!e.kinit) { e.kinit = true; while (e.kp < K.length && K[e.kp] < e.off - .01) e.kp++; }
-      while (e.kp < K.length && K[e.kp] <= pos) { lastKickT = e.t0 + K[e.kp] - e.off; lastKickV = custom.vel[e.kp]; if (t - lastKickT < .15) st.kickNow = true; e.kp++; }
+      while (t >= e.t0 && e.kp < K.length && K[e.kp] <= pos) {
+        const q = e.kp++;
+        trackHit(t, e.t0 + K[q] - e.off, custom.vel[q], q ? beatAt(K[q]) - beatAt(K[q - 1]) : 1);
+      }
       const E = custom.energy, x = clamp(b / 4 - custom.bar0, 0, E.length - 1), i = x | 0; st.energy = E[i] + (E[Math.min(E.length - 1, i + 1)] - E[i]) * (x - i);
     }
-    const dt = t - lastKickT; st.kick = dt >= 0 && dt < 1 ? lastKickV * Math.exp(-dt / KICK_TAU) : 0; return st;
+    const dt = t - lastKickT, v = dt >= 0 && dt < 1 ? lastKickV : 0;
+    st.kick = v * Math.exp(-dt / KICK_TAU);
+    st.kickAtk = clamp(v * Math.exp(-dt / ATK_TAU), 0, 1);
+    st.kickRoll = lastRollT < 0 ? 0 : Math.exp(-Math.max(0, t - lastRollT) / ROLL_TAU);
+    st.hiRise = st.section === 'build' ? clamp(st.sectionBeat / st.sectionLen, 0, 1) : 0;
+    const tail = st.section === 'drop' || st.section === 'drop2' ? .85 : st.section === 'raw' ? .115 : .2;
+    st.kickSub = st.section === 'break' ? 0 : clamp(v * (.42 + .58 * st.energy) * Math.exp(-dt / tail), 0, 1);
+    return st;
   }
 
   // ---------- crowd, sfx, place ----------
@@ -450,13 +597,39 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   }
   function setPlace(p, tau = .25) { const c = PLACES[p]; if (!c) return; place = p; if (!N) return; const t = ctx.currentTime, set = (a, v) => tau ? a.setTargetAtTime(v, t, tau) : (a.value = v);
     set(N.low.gain, c.low); set(N.mid.gain, c.mid); set(N.high.gain, c.high); set(N.mOut.gain, c.music); set(N.verbIn.gain, c.verb * (room ? 7 : 5)); set(N.crowd.gain, c.crowd); }
-  function pause() { if (ctx && !paused) { paused = true; ctx.suspend(); if (live) live.ctx.suspend(); } }
-  function resume() { if (ctx) { if (live && paused) { live.ctx.resume(); live.o1 = live.o2 = 1e9; } paused = false; offInit = false; ctx.resume().catch(() => {}); } }
+  function pause() {
+    if (paused || !ctx && !live) return;
+    paused = true;
+    if (live?.playGain) {
+      const g = live.playGain.gain;
+      g.cancelScheduledValues(0); g.value = 0;
+    }
+    live?.ctx.suspend(); ctx?.suspend();
+  }
+  function resume() {
+    if (live && paused) {
+      if (live.playGain) fadeIn(live);
+      live.ctx.resume(); live.o1 = live.o2 = 1e9; live.last = 0;
+    }
+    paused = false; offInit = false; ctx?.resume().catch(() => {});
+  }
   function setVolume(v) { volume = clamp(v, 0, 1); if (N) N.vol.gain.setTargetAtTime(volume * volume, ctx.currentTime, .03); }
 
   const warm = () => ['warm1', 'warm2', 'warm3'].filter(k => meta && meta.segments[k]);
-  const api = { cutSilence, wakeAt, clock: () => ctx ? audible() : 0, get bus() { return N && { sfx: N.sfx, echo: N.throwIn }; }, warm, loadEvening, playlist, setFar, ambient, ready, isReady: false, isEvening: false, unlock, start, queue, state, loadCustom, playLoaded, useBuiltIn, seek, pause, resume, setVolume, crowd, sfx, setPlace, setRoom, listen, listenTab, stopListening, setTempo, onended: null, onliveend: null, get live() { return !!live; }, get liveSource() { return live ? live.source : null; }, get canListenTab() { return canTab(); }, get soft() { return live ? !live.tk.locked || live.tk.soft : mode === 'custom' && !!custom && custom.kind === 'general'; }, get confidence() { return live ? (live.tk.locked ? live.tk.conf : 0) : mode === 'custom' && custom ? custom.confidence : 1; },
+  const api = { cutSilence, wakeAt, clock: () => ctx ? audible() : 0, get bus() { return N && { sfx: N.sfx, echo: N.throwIn }; }, warm, loadEvening, playlist, setFar, ambient, ready, isReady: false, isEvening: false, unlock, start, queue, state, loadCustom, playLoaded, useBuiltIn, seek, pause, resume, setVolume, crowd, sfx, setPlace, setRoom, listen, listenTab, stopListening, setTempo, onended: null, onliveend: null,
+    get live() { return !!live; }, get liveSource() { return live ? live.source : null; }, get canListenTab() { return canTab(); },
+    get soft() {
+      if (live) return live.history ? live.history.soft : !live.tk.locked || live.tk.soft;
+      return mode === 'custom' && !!custom && custom.kind === 'general';
+    },
+    get confidence() {
+      if (live) return live.history ? live.history.confidence : live.tk.locked ? live.tk.conf : 0;
+      return mode === 'custom' && custom ? custom.confidence : 1;
+    },
     setLiveLatency, get liveLatency() { return liveLatency; },
+    get canLookAhead() { return canDelay(); },
+    get lookAheadActive() { return !!live?.playGain && !paused; },
+    get lookAheadFallback() { return live?.fallback ?? null; },
     tracks: TRACKS, selectTrack, get trackId() { return trackId; },
     get queued() { return queuedName; }, get paused() { return paused; }, get trackName() { return live ? (live.source === 'tab' ? 'Välilehden ääni' : 'Huoneen musiikki') : mode === 'custom' && custom ? custom.name : (meta ? meta.title : 'HIISI'); }, get context() { return ctx; }, get output() { return N && N.vol; },
     get duration() { return mode === 'custom' && custom ? custom.duration : 0; }, get position() { return mode === 'custom' && custom && cur ? st.progress * custom.duration : 0; }, get sections() { return mode === 'custom' && custom ? custom.sections : null; } };
@@ -573,12 +746,133 @@ export function frontEnd(sr) {
   return { push(x, out) { let k = 0; for (let i = 0; i < x.length; i++) { const v = x[i] + 1e-10; for (let b = 0; b < 5; b++) { const y = run(B[b][1], run(B[b][0], v)); e[b] += y * y; } e[5] += v * v; cnt++; if (++n >= edge) { edge += hop; for (let b = 0; b < 6; b++) { out[k++] = e[b] / cnt; e[b] = 0; } cnt = 0; } } return k; } };   // returns floats written
 }
 
+// Stream time is the absolute frame number / 200. No PCM is kept here.
+const HIST_N = 1024, MASK = HIST_N - 1;
+const LIVE_SECTIONS = ['intro', 'break', 'build', 'drop', 'drop2', 'raw'];
+class LiveHistory {
+  constructor() {
+    for (const key of ['P', 'secK', 'len', 'energy', 'level', 'conf', 'atk', 'sub', 'rise', 'roll', 'hit']) {
+      this[key] = new Float32Array(HIST_N);
+    }
+    this.beat = new Float64Array(HIST_N);
+    this.dropTime = new Float64Array(HIST_N);
+    this.section = new Uint8Array(HIST_N);
+    this.flags = new Uint8Array(HIST_N);
+    this.lastHit = -1; this.soft = true; this.confidence = 0;
+  }
+  record(k) {
+    const n = k.n, i = n & MASK, prev = (n - 1) & MASK;
+    const section = LIVE_SECTIONS.indexOf(k.section), beat = k.beatAt(k.time);
+    this.beat[i] = beat; this.P[i] = k.P;
+    this.section[i] = section; this.secK[i] = k.secK; this.len[i] = k.secLen;
+    this.flags[i] = k.locked | k.soft << 1 | k.sound << 2;
+    this.conf[i] = k.conf; this.level[i] = k.level;
+    this.energy[i] = k.intensity(.005, Math.max(0, beat - k.secK));
+    this.sub[i] = k.kickSub; this.rise[i] = k.hiRise;
+    this.atk[i] = this.atk[prev] * ATK_DECAY;
+    this.roll[i] = this.roll[prev] * ROLL_DECAY;
+    this.hit[i] = this.dropTime[i] = 0;
+    if (k.hit) {
+      // Move the transient back from the peak detector's decision to its onset.
+      const start = clamp(Math.round(k.recent[k.recent.length - 1].t * 200), Math.max(1, n - 60), n);
+      this.pulse(start, n, k.hit, k.rollHit);
+    }
+    k.events.length = 0;
+    if ((section === 3 || section === 4) && (this.section[prev] !== section || this.secK[prev] !== k.secK)) {
+      const t = k.beatTime(k.secK);
+      if (t > 0 && t <= k.time && t > k.time - LOOKAHEAD_SEC) this.stampDrop(k, section, t);
+    }
+  }
+  pulse(start, end, hit, roll) {
+    this.hit[start & MASK] = hit;
+    for (let f = start; f <= end; f++) {
+      const j = f & MASK;
+      this.atk[j] = Math.max(this.atk[j], hit); hit *= ATK_DECAY;
+      if (roll) { this.roll[j] = roll; roll *= ROLL_DECAY; }
+    }
+  }
+  stampDrop(k, section, t) {
+    // Keep the fractional boundary even when the beat falls between two frames.
+    const start = Math.floor(t * 200), n = k.n;
+    this.dropTime[start & MASK] = t;
+    for (let f = Math.max(1, start - 10); f <= Math.min(n, start + 10); f++) {
+      const j = f & MASK;
+      if (this.hit[j]) {
+        this.hit[j] = 0;
+        for (let q = f; q < start; q++) this.atk[q & MASK] = this.atk[(q - 1) & MASK] * ATK_DECAY;
+      }
+    }
+    this.pulse(start, n, 1, 0);
+    let energy = this.energy[(start - 1) & MASK];
+    for (let f = start; f <= n; f++) {
+      const j = f & MASK;
+      this.section[j] = section; this.secK[j] = k.secK; this.len[j] = k.secLen;
+      this.P[j] = k.P; this.beat[j] = k.secK + (f / 200 - t) / k.P;
+      this.flags[j] = this.flags[n & MASK]; this.conf[j] = k.conf;
+      energy += (Math.max(energy, k.energy, k.soft ? .55 : .9) - energy) * .045;
+      this.energy[j] = energy;
+    }
+    k.energy = energy;
+  }
+  read(st, time, n) {
+    st.playing = st.live = true; st.custom = st.kickNow = false;
+    if (time < .005 || !n) {
+      st.section = 'intro'; st.sectionLen = 64; st.locked = false; st.bpm = 150;
+      st.beat = st.sectionBeat = st.progress = st.energy = st.level = 0;
+      st.kick = st.kickAtk = st.kickSub = st.hiRise = st.kickRoll = 0;
+      return;
+    }
+    const s = Math.min(time, n / 200);
+    let frame = clamp(Math.floor(s * 200), Math.max(1, n - MASK), n);
+    if (this.dropTime[frame & MASK] > s) frame--;
+    const i = frame & MASK, P = this.P[i], flags = this.flags[i];
+    st.locked = !!(flags & 1); this.soft = !st.locked || !!(flags & 2);
+    this.confidence = st.locked ? this.conf[i] : 0;
+    st.bpm = st.locked ? 60 / P : 150;
+    st.beat = this.beat[i] + (s - frame / 200) / P;
+    st.section = LIVE_SECTIONS[this.section[i]];
+    st.sectionBeat = Math.max(0, st.beat - this.secK[i]); st.sectionLen = this.len[i];
+    st.energy = this.energy[i]; st.level = this.level[i];
+    st.kickAtk = this.atk[i]; st.kickSub = this.sub[i]; st.hiRise = this.rise[i]; st.kickRoll = this.roll[i];
+    st.kick = 0;
+    // A render can span several 5 ms frames. Emit each audible hit only once.
+    for (let f = frame, end = Math.max(1, frame - 140, n - MASK); f >= end; f--) {
+      const j = f & MASK;
+      if (!this.hit[j]) continue;
+      const age = s - (this.dropTime[j] || f / 200);
+      st.kick = this.hit[j] * Math.exp(-age / KICK_TAU);
+      st.kickNow = f > this.lastHit && age < .15;
+      this.lastHit = Math.max(f, this.lastHit);
+      break;
+    }
+    if (this.section[i] <= 2) {
+      if (st.section === 'build') st.sectionLen = Math.max(st.sectionLen, st.sectionBeat + 9);
+      const end = Math.min(n, Math.floor((s + LOOKAHEAD_SEC) * 200));
+      for (let f = frame + 1; f <= end; f++) {
+        const t = this.dropTime[f & MASK];
+        if (t <= s || t > s + LOOKAHEAD_SEC) continue;
+        const left = (t - s) / P;
+        st.section = 'build';
+        st.sectionLen = Math.max(8, Math.round(st.sectionBeat + left));
+        st.sectionBeat = st.sectionLen - left;
+        break;
+      }
+    }
+    st.progress = Math.min(1, st.sectionBeat / st.sectionLen);
+  }
+}
+
 // Beat tracker fed with frames of frontEnd (times in seconds of microphone stream). Pure logic, no browser APIs.
+const LOG_WEIGHT = [.7, 1.1, .4, 1.3], LIN_WEIGHT = [.8, 1.2, .3, 1];
+const ATK_DECAY = Math.exp(-.005 / ATK_TAU), ROLL_DECAY = Math.exp(-.005 / ROLL_TAU);
 export class LiveTracker {
   constructor() {
     const N = this.N = 4096; this.n = 0; this.lg = [0, 1, 2, 3, 4].map(() => new Float32Array(N)); this.am = [0, 1, 2, 3, 4].map(() => new Float32Array(N)); this.on = new Float32Array(N); this.ls = new Float32Array(N); this.db = new Float32Array(N); this.sh = new Float32Array(N); this.gb = [0, 1, 2].map(() => new Float32Array(N)); this.soft = false; this.manual = 0; this.votes = []; this.conf = 0; this.quietAt = 0; this.lag = 0; this.heard = 0;
     this.avg = new Float64Array(5).fill(1e-9); this.sm = new Float64Array(5).fill(1e-9); this.floor = new Float64Array(5).fill(1e-6); this.snr = new Float64Array(5); this.top = new Float64Array(5).fill(1e-6);
     this.ref = 1.5; this.lastOn = -9; this.recent = []; this.events = [];                    // onsets waiting for the display
+    this.kickAtk = this.kickSub = this.hiRise = this.kickRoll = 0;
+    this.hit = this.rollHit = this.density = this.hiFast = this.hiSlow = this.bscore = 0;
+    this.lastStrong = -1; this.quietFrames = 0; this.returnAt = -1;
     this.locked = false; this.P = .4; this.T0 = 0; this.K0 = 0; this.match = []; this.lastMatch = -99; this.cand = null; this.mis = 0; this.slip = 0; this.evalK = 0; this.lockT = 0;
     this.kick = 0; this.sus = 0; this.q = new Float32Array(16); this.lvKick = -60;               // reference kick strength, sustain and level
     this.section = 'intro'; this.secK = 0; this.secLen = 64; this.calm = 0; this.run = 0; this.lastKickK = -99; this.calmK = 0; this.drops = 0; this.buildLen = 0; this.dropPend = null;
@@ -596,9 +890,10 @@ export class LiveTracker {
     if (n % 200 === 0) { this.max30[(n / 200) & 31] = -90; let m = -90; for (let i = 0; i < 32; i++) m = Math.max(m, this.max30[i]); this.maxDb = m; } const mi = ((n / 200) | 0) & 31; if (this.lev > this.max30[mi]) { this.max30[mi] = this.lev; if (this.lev > this.maxDb) this.maxDb = this.lev; }
     this.minDb = this.lev < this.minDb || n < 100 ? this.lev : this.minDb + .0008; this.level = clamp((this.lev + 72) / 52, 0, 1);
     if (this.lev > -74 && (this.lev > this.maxDb - 26 || this.locked && this.lev > this.maxDb - 32)) this.silentAt = n; this.sound = n - this.silentAt < 500 && this.lev > -78;
+    this.dynamics(j, d);
     if (n < 16) return;
     // onset strength at frame c: log rise (tempo) and linear rise (how big is it really)
-    const c = n - 3; let v = 0, lin = 0, W = 0, V = 0, low = 0; const wl = [.7, 1.1, .4, 1.3, 0], wn = [.8, 1.2, .3, 1, 0];
+    const c = n - 3; let v = 0, lin = 0, W = 0, V = 0, low = 0; const wl = LOG_WEIGHT, wn = LIN_WEIGHT;
     for (let b = 0; b < 4; b++) { const L = this.lg[b], A = this.am[b]; let p = 0, q = 0, x = 0, y = 0; for (let k = 0; k < 4; k++) { p += L[(c + k) & M]; q += L[(c - 1 - k) & M]; x += A[(c + k) & M]; y += A[(c - 1 - k) & M]; }
       const r = this.snr[b]; if (p > q) { const u = wl[b] * r * Math.min((p - q) / 4, 3); v += u; if (b < 2) low += u; } if (x > y) lin += wn[b] * r * (x - y) / 4 / this.top[b]; W += wn[b] * r; V += wl[b] * r; }
     v *= 3 / V; low *= 3 / V;
@@ -610,15 +905,80 @@ export class LiveTracker {
     if (this.sound) this.quietAt = 0; else if (!this.quietAt) this.quietAt = n;
     if (this.manual && this.quietAt && n - this.quietAt > 100) { this.manual = 0; this.unlock(); }   // a pause = the song changed
     if (n % 300 === 150 && n > 1500 && (!this.locked || this.soft)) this.softEstimate();
+    if (this.returnAt >= 0) {
+      if (n - this.returnAt >= 46) this.checkReturn();
+      else if (this.locked && this.beatTime(this.evalK) >= this.returnAt / 200 - .06) return;
+    }
     if (this.locked && this.soft) { const k = this.evalK; if (this.time > this.beatTime(k) + .05) { this.softBeat(k); this.evalK++; } } else if (this.locked) { const k = this.evalK, tb = this.beatTime(k); if (this.time > tb + .235) { this.beat(k, tb); this.evalK++; } }
     if (n % (this.locked && !this.soft ? 200 : 80) === 0 && n > 600) this.estimate();
   }
   beatTime(k) { return this.T0 + (k - this.K0) * this.P; }
   beatAt(t) { return this.K0 + (t - this.T0) / this.P; }
+  dynamics(j, db) {
+    this.hit = this.rollHit = 0;
+    this.kickAtk *= ATK_DECAY; this.kickRoll *= ROLL_DECAY;
+    this.density *= .994;
+    const lo = this.am[0][j], mid = this.am[1][j];
+    const share = (lo + .35 * mid) / Math.sqrt(this.levP + 1e-12);
+    const bass = .68 * lo / this.top[0] * this.snr[0] + .32 * mid / this.top[1] * this.snr[1];
+    const sub = this.sound ? clamp(1.25 * bass, 0, 1) * clamp((share - .10) * 3, 0, 1) * clamp((db + 74) / 18, 0, 1) : 0;
+    this.kickSub += (sub - this.kickSub) * (sub > this.kickSub ? .181 : .069);
+
+    // Compare the last beat of treble with the last few bars.
+    const hi = this.am[4][j] + .35 * this.am[3][j];
+    this.hiFast += (hi - this.hiFast) * .014;
+    this.hiSlow += (hi - this.hiSlow) * (this.n < 400 ? .014 : .001);
+    const rising = clamp((this.hiFast / (this.hiSlow + .00001) - 1) * 1.5, 0, 1);
+    const busy = clamp((this.density - 2) / 5, 0, 1);
+    const build = this.section === 'build', low = 1 - this.kickSub;
+    let target = .34 * rising + .34 * busy + .17 * low * Math.max(busy, rising);
+    if (build || this.section === 'break') target += Math.min(.25, this.bscore * .13);
+    if (build) target = Math.max(target, this.rolled ? .86 : .5 + .4 * busy);
+    if (db < Math.max(-72, this.maxDb - 26)) {
+      this.quietFrames++;
+      target = this.quietFrames < 240 && this.hiRise > .42 ? Math.max(this.hiRise, .9) : 0;
+    } else {
+      if (this.quietFrames >= 30 && this.quietFrames < 240 && this.hiRise > .52) this.returnAt = this.n - 1;
+      this.quietFrames = 0;
+    }
+    this.hiRise += (Math.min(1, target) - this.hiRise) * (target > this.hiRise ? .016 : .009);
+  }
+  checkReturn() {
+    // A riser may have supplied only a soft grid, or none at all.
+    const t = this.returnAt / 200;
+    this.returnAt = -1;
+    if (this.manual || this.kickSub < .4 || this.lev < this.maxDb - 7 || this.punch(t) < .7) return;
+    const k = Math.round(this.beatAt(t));
+    if (this.locked && !this.soft && this.section.startsWith('drop') && this.secK === k) return;
+    if (!this.locked || this.soft) {
+      const period = this.cand?.P || this.P;
+      this.lock({ P: period, phase: t });
+    }
+    this.K0 = k; this.T0 = t; this.evalK = k + 1; this.lastMatch = t;
+    this.match.length = 0;
+    this.sus = this.sustain(t); this.lvKick = this.lev;
+    this.kick = this.recent.length ? this.recent[this.recent.length - 1].ls : .3;
+    this.beginDrop(k);
+  }
+  beginDrop(k) {
+    const long = this.buildLen >= 24 || this.calm >= 88;
+    this.setSection(long && this.drops > 0 ? 'drop2' : 'drop', k, 64);
+    this.drops++; this.rolled = false; this.dropCheck = k; this.q.fill(0); this.q[k & 15] = 1;
+    this.lastKickK = k; this.calm = this.mis = this.bscore = 0;
+  }
   onset(t, v) {
     this.lastOn = t; const M = this.N - 1, a = this.on[(t - 1) & M], b = this.on[(t + 1) & M], sub = clamp((a - b) / (2 * (a - 2 * v + b) || 1), -.5, .5), low = this.sh[t & M], T = (t + sub) / 200 + this.lag - .0005 - .017 * clamp((low - .15) / .8, 0, 1) ** 2;   // low bands answer later than the click
     let ls = 0; for (let k = -2; k <= 3; k++) ls = Math.max(ls, this.ls[(t + k) & M]);
     if (v > this.ref) this.ref += (v - this.ref) * .25; const e = { t: T, v: v / this.ref, ls, sh: low }; this.recent.push(e); if (this.recent.length > 260) this.recent.shift(); if (this.events.length < 32) this.events.push(e);
+    if (this.sound) {
+      this.hit = clamp(e.v * 1.15, 0, 1);
+      this.kickAtk = Math.max(this.kickAtk, this.hit);
+      this.density += this.hit;
+      if (e.v >= .48) {
+        if (t - this.lastStrong <= 56 && this.lastStrong >= 0) this.kickRoll = this.rollHit = 1;
+        this.lastStrong = t;
+      }
+    }
     if (!this.locked || this.soft) return; const x = this.beatAt(T), k = Math.round(x), err = (x - k) * this.P;
     if (Math.abs(err) < .045 && e.v > .4 && ls > this.kick * .4) { this.match.push([k, T, e.v]); if (this.match.length > 160) this.match.shift(); this.lastMatch = T; this.fit(T); }
   }
@@ -682,8 +1042,11 @@ export class LiveTracker {
     const L = []; for (const e of this.recent) { if (e.t < this.time - 6) continue; const x = this.beatAt(e.t), kk = Math.round(x); if (Math.abs(x - kk) * this.P < .03 && e.v > .4) { this.match.push([kk, e.t, e.v]); L.push(e.ls); } }
     L.sort((a, b) => a - b); const now = L[L.length >> 1] || .3; this.kick = Math.max(now, this.kick * .6); const S = []; for (let b = Math.floor(this.beatAt(this.time)) - 9; b < this.beatAt(this.time) - 1; b++) S.push(this.sustain(this.beatTime(b))); S.sort((a, b) => a - b); this.sus = Math.max(S[S.length >> 1] || .3, this.sus * .6); this.lvKick = this.lev;
     this.fit(this.time); this.evalK = Math.ceil(this.beatAt(this.time) - .5); this.q.fill(0); this.run = 0; this.calm = 0; this.prof = null; this.profN = 0;
-    const kb = Math.floor(this.beatAt(this.time)); let rise = 0, m = 0; for (let b = kb - 8; b < kb - 1; b++, m++) rise += this.punch(this.beatTime(b)); this.punchAvg = rise / m; if (this.punchAvg > .55) { this.q.fill(1); this.lastKickK = kb; this.setSection('drop', kb, 64); } else { this.calm = 8; this.calmK = kb; this.setSection('break', kb, 64); }
+    const kb = Math.floor(this.beatAt(this.time)); let rise = 0, m = 0; for (let b = kb - 8; b < kb - 1; b++, m++) rise += this.punch(this.beatTime(b)); this.punchAvg = rise / m;
+    if (this.punchAvg > .55 && this.hasBass()) { this.q.fill(1); this.lastKickK = kb; this.setSection('drop', kb, 64); }
+    else { this.calm = 8; this.calmK = kb; this.setSection('break', kb, 64); }
   }
+  hasBass(ratio = .08) { return this.sm[0] + .18 * this.sm[1] > ratio * this.levP && this.sound; }
   punch(t) { const M = this.N - 1, c = Math.round((t + .0035) * 200); let s = 0, w = 0; for (const b of [0, 1, 3]) { let a = -99, d = 0; for (let k = 0; k < 7; k++) a = Math.max(a, this.lg[b][(c + k) & M]); for (let k = 2; k < 8; k++) d += this.lg[b][(c - k) & M] / 6; s += clamp(a - d, 0, 3) * this.snr[b]; w += this.snr[b]; } return s / (w + 1e-6); }
   sustain(t) { const M = this.N - 1; let s = 0, w = 0; for (const b of [0, 1]) { let a = 0; const c0 = Math.round((t + .05) * 200); for (let k = 0; k < 32; k++) a += this.am[b][(c0 + k) & M]; const g = this.snr[b] * (b ? 1.2 : 1); s += g * a / 32 / this.top[b]; w += g; } return s / (w + 1e-6); }
   shape(t) { const M = this.N - 1, o = this.shp || (this.shp = new Float64Array(5)), c0 = Math.round(t * 200) + 1; let m = 0; for (let b = 0; b < 5; b++) { let a = 0; for (let k = 0; k < 40; k++) a += this.am[b][(c0 + k) & M]; o[b] = 8.686 * Math.log(a / 40 + 1e-9); m += o[b] / 5; } for (let b = 0; b < 5; b++) o[b] -= m; return o; }   // dB per band, level removed
@@ -691,10 +1054,12 @@ export class LiveTracker {
   beat(k, tb) {   // judged .235 s after every grid beat
     const M = this.N - 1, c = Math.round((tb + .0035) * 200); let v = 0, ls = 0, d = 0; for (let i = -7; i <= 7; i++) { v = Math.max(v, this.on[(c + i) & M]); ls = Math.max(ls, this.ls[(c + i) & M]); } for (let i = 2; i < 42; i++) d += Math.pow(10, this.db[(c + i) & M] / 10); d = 10 * Math.log10(d / 40 + 1e-13);
     const su = this.sustain(tb), a = ls / (this.kick + 1e-6), b = su / (this.sus + 1e-6), lv = d - this.lvKick, kicky = this.section === 'drop' || this.section === 'raw' || this.section === 'drop2';
-    const isK = v > this.ref * .32 && a > .42 && b > .42 && lv > -6, big = v > this.ref * .4 && a > .6 && b > .6 && lv > -4 && .4 * Math.min(a, 1.2) + .35 * Math.min(b, 1.2) + .25 * (1 + Math.min(lv, 2) / 6) > .72; this.last = { k, v: v / this.ref, a, b, lv, isK, big, h: this.hist };
+    const bass = this.hasBass(kicky ? .025 : .08);
+    const gated = kicky && a > .6 && b > .18 && v > this.ref * .65;
+    const isK = bass && v > this.ref * .32 && a > .42 && (b > .42 || gated) && lv > -6, big = bass && v > this.ref * .4 && a > .6 && b > .6 && lv > -4 && .4 * Math.min(a, 1.2) + .35 * Math.min(b, 1.2) + .25 * (1 + Math.min(lv, 2) / 6) > .72; this.last = { k, v: v / this.ref, a, b, lv, isK, big, h: this.hist };
     const sp = this.shape(tb); let far = 0; if (this.prof) { for (let i = 0; i < 5; i++) far += Math.abs(sp[i] - this.prof[i]) * [1, 1.2, .8, 1, 1][i] / 5; } else this.prof = sp.slice(); this.last.far = far;
     this.bigs = big ? (this.bigs || 0) + 1 : 0; const full = big && (far < 1.4 || this.profN < 4 || this.bigs >= 3);   // same colour as the kicks heard before, or three in a row
-    const jump = lv > 3.5 && a > 1.15 && b > 1.15;   // references were learned from something quieter
+    const jump = bass && lv > 3.5 && a > 1.15 && b > 1.15;   // references were learned from something quieter
     this.q[k & 15] = isK ? 1 : 0; if (isK) { this.run++; this.lastKickK = k; } else this.run = 0; let pres = 0; for (let i = 0; i < 8; i++) pres += this.q[(k - i) & 15];
     if (kicky && isK) { this.kick += (ls - this.kick) * .06; this.sus += (su - this.sus) * .06; this.lvKick += (d - this.lvKick) * .06; this.ref += (v - this.ref) * .04; for (let i = 0; i < 5; i++) this.prof[i] += (sp[i] - this.prof[i]) * (this.profN < 12 ? .2 : .04); this.profN++; }
     // loudness + busyness history per beat for build detection
@@ -702,7 +1067,12 @@ export class LiveTracker {
     const H = this.hist, h = H.length, av = (i, n, f) => { let s = 0; for (let q = i; q < i + n; q++) s += H[q][f]; return s / n; };
     if (kicky) {
       // a roll with a riser on top of running kicks is a build too
-      if (h >= 28 && k - this.secK >= 12 && av(h - 6, 6, 'cnt') >= 2.4 && av(h - 6, 6, 'hi') > av(h - 28, 12, 'hi') + 2.8) { this.setSection('build', k, 16); this.rolled = true; this.buildLen = 8; this.hiTop = -99; return; }
+      const shortRoll = h >= 12 && this.hiRise > .55 && this.kickRoll > .5 && this.density > 4.5 &&
+        av(h - 3, 3, 'hi') > av(h - 12, 4, 'hi') + 2.8;
+      const longRoll = h >= 28 && av(h - 6, 6, 'cnt') >= 2.4 && av(h - 6, 6, 'hi') > av(h - 28, 12, 'hi') + 2.8;
+      if (k - this.secK >= 12 && (shortRoll || longRoll)) {
+        this.setSection('build', k, 16); this.rolled = true; this.buildLen = 8; this.hiTop = -99; return;
+      }
       if (this.dropCheck && k - this.dropCheck >= 3) { if (pres < 2 && this.lastKickK <= this.dropCheck) { this.setSection('break', this.calmK, 64); this.calm = k - this.calmK; this.dropCheck = 0; return; } this.dropCheck = 0; }
       if (pres <= 3 && k - this.lastKickK >= 4 || pres <= 1 && k - this.secK >= 6) { let z = k; while (z > k - 8 && this.q[(z - 1) & 15] === 0) z--; this.calmK = z; this.calm = k - z + 1; this.rolled = false; this.setSection('break', z, 64); this.hist.splice(0, Math.max(0, this.hist.length - this.calm)); this.buildLen = 0; }
       else if (k - this.secK >= this.secLen - 2) this.secLen += 32;
@@ -713,7 +1083,7 @@ export class LiveTracker {
       const x = H[h - 1].hi; this.hiTop = Math.max(this.hiTop, av(h - 2, 2, 'hi')); if (x < this.hiTop - 4.5 || !isK) this.hole = k; else if (this.buildLen > 40) this.hole = k;
       if (pres <= 1 && k - this.lastKickK >= 6) { this.rolled = false; this.calmK = k - 6; this.calm = 6; this.setSection('break', k - 6, 64); return; }
       if (!(full && this.hole && k - this.hole <= 3 && k > this.hole)) { this.calm = 4; return; } this.hole = 0; }
-    if ((full || jump) && this.calm >= 4) { if (jump) { this.kick = ls * .9; this.sus = su * .9; this.lvKick = d; } const long = this.buildLen >= 24 || this.calm >= 88; this.setSection(long && this.drops > 0 ? 'drop2' : 'drop', k, 64); this.drops++; this.rolled = false; this.dropCheck = k; this.q.fill(0); this.q[k & 15] = 1; this.lastKickK = k; this.calm = 0; this.mis = 0; return; }
+    if ((full || jump) && this.calm >= 4) { if (jump) { this.kick = ls * .9; this.sus = su * .9; this.lvKick = d; } this.beginDrop(k); return; }
     if (this.section === 'break' && h >= 12) {
       let lo = 99, lh = 99, lc = 99; for (let i = 0; i + 4 <= h - 4; i++) { lo = Math.min(lo, av(i, 4, 'd')); lh = Math.min(lh, av(i, 4, 'hi')); lc = Math.min(lc, av(i, 4, 'cnt')); }
       const dl = av(h - 4, 4, 'd') - lo, dh = av(h - 4, 4, 'hi') - lh, dc = av(h - 4, 4, 'cnt') - lc, s = clamp(dl / 5, 0, 1.2) + clamp(dh / 9, 0, 1) + clamp(dc / 2.5, 0, 1) + clamp((pres - 3) / 4, 0, 1); this.bscore = s; if (s > 1.35) { this.setSection('build', k, 32); this.buildLen = 0; } }
@@ -721,7 +1091,20 @@ export class LiveTracker {
     if (this.section === 'break' && k - this.secK >= this.secLen - 1) this.secLen += 32;
   }
   // smoothed 0..1 intensity for the show; dt in seconds
-  intensity(dt, sb) { if (this.soft) { const r = clamp(1 + (this.lev - this.maxDb) / 18, 0, 1), e = !this.sound ? .06 : this.section === 'drop' ? .45 + .25 * r : .1 + .42 * r; this.energy += (e - this.energy) * Math.min(1, dt * 2); return this.energy; } const r = clamp(1 + (this.lev - this.maxDb) / 18, 0, 1), s = this.section; let e = !this.sound ? .06 : s === 'break' ? .14 + .32 * r : s === 'build' ? .4 + .5 * clamp(sb / 32, 0, 1) * (.6 + .4 * r) : s === 'intro' ? .12 + .28 * r : (s === 'raw' ? .84 : s === 'drop2' ? .96 : .9) * (.62 + .38 * r) + .04; this.energy += (e - this.energy) * Math.min(1, dt * (e > this.energy ? 9 : 2.5)); return this.energy; }
+  intensity(dt, sb) {
+    const r = clamp(1 + (this.lev - this.maxDb) / 18, 0, 1), s = this.section;
+    const hole = this.quietFrames > 12 && this.hiRise > .42;
+    let e = .06;
+    if (this.sound && !hole) {
+      if (this.soft) e = s === 'drop' ? .45 + .25 * r : .1 + .42 * r;
+      else if (s === 'break') e = .14 + .32 * r;
+      else if (s === 'build') e = .4 + .5 * clamp(sb / 32, 0, 1) * (.6 + .4 * r);
+      else if (s === 'intro') e = .12 + .28 * r;
+      else e = (s === 'raw' ? .84 : s === 'drop2' ? .96 : .9) * (.62 + .38 * r) + .04;
+    }
+    this.energy += (e - this.energy) * Math.min(1, dt * (hole ? 10 : this.soft ? 2 : e > this.energy ? 9 : 2.5));
+    return this.energy;
+  }
 }
 
 // ---------- general music: beats of played, soft or drum-less songs ----------

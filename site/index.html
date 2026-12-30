@@ -59,7 +59,10 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
     <button class="alt" id="tab0" hidden>Jaa välilehden ääni (Spotify ym.)</button>
     <button class="alt" id="mic0">Kuuntele mikrofonilla</button>
   </div>
-  <label class="chk" for="calm0"><input type="checkbox" id="calm0">Rauhalliset valot, ei strobovaloja</label>
+  <div class="row">
+    <label class="chk" for="look0" id="look0l" hidden><input type="checkbox" id="look0">Droppi osuu (2,4 s synkkapuskuri välilehtiäänelle)</label>
+    <label class="chk" for="calm0"><input type="checkbox" id="calm0">Rauhalliset valot, ei strobovaloja</label>
+  </div>
   <p id="slow" role="status" hidden></p>
   <p class="warn">Sisältää nopeasti vilkkuvia valoja, jotka voivat laukaista kohtauksen valoherkässä epilepsiassa. Kuulokkeet tai kunnon kaiuttimet kannattaa.</p>
 </main>
@@ -166,6 +169,7 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
     <label for="track1">Pääsetti<select id="track1" disabled></select></label>
     <label class="alt" for="file1">Vaihda omaan biisiin</label><input class="vis" id="file1" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
     <button class="alt" id="tab1" hidden>Jaa välilehden ääni (Spotify ym.)</button>
+    <label class="chk" for="look1" id="look1l" hidden><input type="checkbox" id="look1">Droppi osuu (2,4 s synkkapuskuri)</label>
     <button class="alt" id="mic1">Kuuntele mikrofonilla</button>
     <div id="tempo"><small id="bpm"></small><div class="row"><button class="alt" id="t-half">Puolita</button><button class="alt" id="t-tap">Naputa tahti (B)</button><button class="alt" id="t-dbl">Tuplaa</button></div><label for="sync" id="syncl" hidden>Valojen synkka: <span id="syncv">0 ms</span><input type="range" id="sync" min="-200" max="200" step="5" value="0"></label></div>
     <label for="vibe" id="vibel">Yleisön meno<select id="vibe"><option value="song">Biisin mukaan</option><option value="full">Täysillä koko ajan</option></select></label>
@@ -184,6 +188,6 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
   <div class="row"><button class="go" id="e-stay">Jää katsomaan aamua</button><button class="alt" id="e-new">Uusi ilta</button><button class="alt" id="e-night">Takaisin yöhön</button></div></div></div>
 <div id="fade" role="status" hidden></div>
 <div id="msg" role="status" hidden></div>
-<script type="module" src="js/main.js?v=5"></script>
+<script type="module" src="js/main.js?v=6"></script>
 </body>
 </html>
