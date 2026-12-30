@@ -13,6 +13,7 @@ import numpy as np
 from scipy import ndimage, signal
 
 SR, BPM, TAIL = 44100, 154, 2
+KS = SR * 4
 BEAT = 60 / BPM
 TAU = np.pi * 2
 OUT = Path(__file__).resolve().parents[1] / 'site' / 'audio'
@@ -87,8 +88,22 @@ def kick_root(name, bar):
     return CHORDS[bar%8][0]
 
 
-def filt(x, freq, kind='lowpass', order=2):
-    return signal.sosfilt(signal.butter(order, freq, kind, fs=SR, output='sos'), x)
+def kick_voice(name, at):
+    bar = int(at//4)
+    root = kick_root(name, bar)
+    if name == 'build':
+        return 30+max(0, at-22)*1.3, 'short'
+    if name == 'raw':
+        return root, 'iron' if 16 <= at < 24 or 34 <= at < 48 else 'gate'
+    if name == 'intro' and bar < 8:
+        return root, 'gate'
+    if name == 'drop' and bar in (3, 7):
+        return root, 'iron'
+    return root, 'full'
+
+
+def filt(x, freq, kind='lowpass', order=2, sr=SR):
+    return signal.sosfilt(signal.butter(order, freq, kind, fs=sr, output='sos'), x)
 
 
 def band(x, lo, hi):
@@ -134,45 +149,93 @@ def unison(m, t, seed, glide=0, width=.011, count=7):
     return x/np.sqrt(count), cycles
 
 
-def head_phase(t):
-    return TAU*phase(62 + 208*np.exp(-t/.015) + 970*np.exp(-t/.0021))
+# Kick biquads run entirely at KS, including the phase rotations between drives.
+def peak(x, freq, db, q=1):
+    w, a = TAU*freq/KS, 10**(db/40)
+    alpha, b = np.sin(w)/(2*q), -2*np.cos(w)
+    return signal.lfilter([1+alpha*a, b, 1-alpha*a], [1+alpha/a, b, 1-alpha/a], x)
 
 
-def punch(t):
-    # Saturate the membrane and the beater separately so the low sweep
-    # doesn't flatten the short, pitched knock at the front of the drum.
-    p = head_phase(t)
-    mallet = np.random.default_rng(42).standard_normal(len(t))
-    click = band(mallet, 2450, 9400)*np.exp(-t/.0038)
-    tok = TAU*phase(1340 + 1930*np.exp(-t/.0045))
-    knock = np.sin(tok) + .52*np.sin(1.48*tok+.4) + .8*click
-    body = np.tanh(2.55*np.sin(p) + .62*np.sin(2.9*p)*np.exp(-t/.021))
-    return body*(1-.38*np.exp(-t/.009)) + .93*np.tanh(1.7*knock)*np.exp(-t/.013)
+def shelf(x, freq, db):
+    """High shelf with unit slope."""
+    w, a = TAU*freq/KS, 10**(db/40)
+    c, s = np.cos(w), np.sqrt(2*a)*np.sin(w)
+    u, v = a+1, a-1
+    return signal.lfilter([a*(u+v*c+s), -2*a*(v+u*c), a*(u+v*c-s)],
+                          [u-v*c+s, 2*(v-u*c), u-v*c-s], x)
+
+
+def allpass(x, freq, q):
+    w = TAU*freq/KS
+    a = np.sin(w)/(2*q)
+    den = [1+a, -2*np.cos(w), 1-a]
+    return signal.lfilter(den[::-1], den, x)
+
+
+def punch(t, f0, hard):
+    f = 1.15*f0 + 5600*np.exp(-t/.0014) + 700*np.exp(-t/.0085) + 190*np.exp(-t/.024)
+    ph = TAU*np.cumsum(f)/KS
+    p = np.tanh(8*np.sin(ph)*np.exp(-t/.060) + .15)
+    p = peak(peak(p, 205, 6, .8), 3300, 8, .75)
+    p = np.tanh(2.3*peak(p, 460, -5, .95))
+    if hard:
+        p = np.clip(1.55*p, -1, 1)
+    p = peak(p, 430, -6, .9)
+    snap = filt(np.random.default_rng(42).standard_normal(len(t)), 2100, 'highpass', sr=KS)
+    p += snap*(.64*np.exp(-t/.002) + .12*np.exp(-t/.014))
+    return filt(p, 14000, sr=KS)*np.exp(-(t/.064)**2.4)*ramp((.061-t)/.008)
+
+
+def kick_tail(t, f0, style):
+    iron = style == 'iron'
+    hard = iron or style in ('raw', 'gate')
+    # Warm up both signal paths before opening the gate. No pitch modulation.
+    pt = TAU*f0*(t-.068)
+    sub = filt(np.tanh(1.6*np.sin(pt)), 115, sr=KS)
+    saw = 2*((pt/TAU) % 1)-1
+    grit = .58 if iron else .32 if hard else .22
+    x = np.sin(pt) + .45*np.sin(2*pt+.7) + grit*saw
+    noise = np.random.default_rng(73).standard_normal(len(t))
+    x += (.085 if hard else .065)*filt(noise, 5500, sr=KS)
+
+    y = filt(np.tanh((6.8 if hard else 5.2)*x+.25), 32, 'highpass', sr=KS)
+    y = peak(peak(y, 350, -5, .85), 1750, 12, .68)
+    y = allpass(allpass(y, 420, .6), 1100, .75)
+
+    # Crossfade neighbouring peaks to move the crunch without bending the sub.
+    v = np.maximum(0, t-.068)
+    motion = np.exp(-v/(.052 if hard else .089))
+    if iron:
+        motion = .56 + .44*np.cos(TAU*v/.205)
+    bank = (1250, 1700, 2300, 3150)
+    pos = (len(bank)-1)*motion
+    y = sum(peak(y, f, 14 if hard else 11, 2.5)*ramp(1-abs(pos-i))
+            for i, f in enumerate(bank))
+    y = np.tanh((2.6 if hard else 2.25)*y-.12)
+    y = peak(peak(y, 300, -5, .9), 3250 if iron else 2650, 9, .8)
+
+    y = np.clip((2.3 if hard else 1.85)*y, -1, 1)
+    y = filt(filt(y, 11500, order=3, sr=KS), max(85, 1.7*f0), 'highpass', 4, KS)
+    # Clipping regenerates low mids. Keep the final bite above the boxy range.
+    y = shelf(peak(y, 415, -6, .85), 930, 4.5)
+    if style == 'gate':
+        y = shelf(y, 4050, -5)
+    stop, release = {'gate': (.267, .009), 'iron': (.321, .016),
+                     'short': (.215, .024), 'intro': (.245, .032)}.get(style, (.376, .045))
+    gain = ramp(v/(.009 if hard else .018))*ramp((stop-t)/release)
+    return gain*(.91*sub + .55*y)
 
 
 @lru_cache(None)
 def kick(root, n, style):
-    t = np.arange(n)/SR
-    raw = style in ('gate', 'iron')
-    # Match the phase at the centre of the crossfade for every pitched tail.
-    p = TAU*phase(hz(root)*(1 + .29*np.exp(-t/.065)))
-    join = round(.058*SR)
-    p += head_phase(t)[join]-p[join]
-    sub = np.sin(p)
-    # Bend the harmonics into two resonances, keeping distortion off the sub.
-    drive = np.exp(-np.maximum(t-.07, 0)/.095)
-    grit = np.tanh(5*sub + (2.35 if raw else 1.6)*np.sin(3*p+.85*drive))
-    ring = (1.6-drive)*band(grit, 315, 590) + (1+drive)*band(grit, 780, 1370)
-    bite = 1.65*grit + (11 if raw else 8)*ring + .9*np.sin(2*p)
-    if style == 'iron':
-        bite += 2.6*np.sin(9*p+4*sub)
-    crunch = band(np.tanh(bite), 175, 4800)
-    tail = .84*sub + .21*np.sin(2*p-.27) + (.69 if raw else .51)*crunch
-    gate = {'gate': .267, 'iron': .321, 'short': .215}.get(style, .376)
-    tail *= ramp((gate-t)/(.014 if raw else .052))
-    mix = ramp((t-.047)/.022)
-    x = 1.23*punch(t)*(1-mix) + tail*mix
-    return x*env(t, .00022, .010)
+    t = np.arange(4*n)/KS
+    f0 = hz(root)
+    out = kick_tail(t, f0, style)
+    head = t[:round(.062*KS)]
+    out[:len(head)] = 1.42*punch(head, f0, style in ('gate', 'iron', 'raw'))
+    # Fixed headroom preserves the relative levels of rolls and sustained hits.
+    out *= .4*env(t, .00018, .008)
+    return signal.resample_poly(out, 1, 4)
 
 
 def bell(m, decay):
@@ -238,21 +301,11 @@ class Section:
         self.audio[bus][:, i:i+n] += x[..., :n]*g
 
     def drums(self):
-        raw, build = self.name == 'raw', self.name == 'build'
+        build = self.name == 'build'
         if not self.hits:
             return
         for j, (at, v) in enumerate(self.hits):
-            bar = int(at//4)
-            root = kick_root(self.name, bar)
-            style = 'full'
-            if raw:
-                style = 'iron' if 16 <= at < 24 or 34 <= at < 48 else 'gate'
-            elif build:
-                root, style = 30+max(0, at-22)*1.3, 'short'
-            elif self.name == 'intro' and bar < 8:
-                style = 'gate'
-            elif self.name == 'drop' and bar in (3, 7):
-                style = 'iron'
+            root, style = kick_voice(self.name, at)
             gap = self.hits[j+1][0]-at if j+1 < len(self.hits) else self.beats-at
             n = samples(min(1, gap))-225
             self.put('kick', at, kick(root, n, style), v)

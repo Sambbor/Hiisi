@@ -3,7 +3,7 @@
 const ORDER = ['intro','break','build','drop','raw','break','build','drop2','raw','drop'];   // then loops to index 1
 const TRACKS = [
   { id: 'hiisi', title: 'Hiisi herää', bpm: 150 },
-  { id: 'routa', title: 'Routa', bpm: 154, v: 2 },
+  { id: 'routa', title: 'Routa', bpm: 154, v: 3 },
 ];
 const RATE = 44100, KICK_TAU = .095, LOOKAHEAD = 3.2;
 const FOH_PLACE = { low: .5, mid: .5, high: 0, music: .96, verb: .1, crowd: .95 };

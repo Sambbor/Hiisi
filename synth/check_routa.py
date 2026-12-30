@@ -6,16 +6,30 @@ import subprocess
 import numpy as np
 from scipy import signal
 
-from routa import BPM, FORM, OUT, SR, imageio_ffmpeg, punch, samples
+from routa import BPM, FORM, OUT, SR, imageio_ffmpeg, kick, kick_voice, samples
 
 
-def check_hits(mono, start, kicks):
-    # Match the first 38 ms of the drum head, before the pitched tail.
-    template = punch(np.arange(round(.038*SR))/SR)
-    template /= np.linalg.norm(template)
+def check_kicks():
+    # Pad each isolated F# hit to one second for 1 Hz bins.
+    bands = [(35, 100), (300, 600), (1000, 4000), (4000, 11000)]
+    print('F# kick energy %: sub / low mids / crunch / air')
+    for style in ('full', 'gate', 'iron', 'short'):
+        x = kick(30, samples(1)-225, style)
+        assert np.isfinite(x).all() and abs(x).max() < 1
+        power = abs(np.fft.rfft(x, n=SR))**2
+        sub, box, crunch, air = [100*power[a:b].sum()/power.sum() for a, b in bands]
+        print(f'{style:5} {sub:5.2f} / {box:4.2f} / {crunch:5.2f} / {air:4.2f}')
+        assert sub > crunch > 2*box and box < 5
+
+
+def check_hits(mono, start, kicks, name):
     radius = round(.008*SR)
     offsets, scores = [], []
     for beat in kicks:
+        # Match the first 38 ms of the pitched, downsampled punch.
+        root, style = kick_voice(name, beat)
+        head = kick(root, round(.065*SR), style)[:round(.038*SR)]
+        template = head / np.linalg.norm(head)
         i = start+samples(beat)
         x = mono[i-radius:i+len(template)+radius]
         power = np.cumsum(np.r_[0., x*x], dtype=float)
@@ -68,7 +82,7 @@ def check():
         assert all(0 < v <= 1 for v in s['vel']) and np.all(np.diff(kicks) > 0)
         assert all(0 <= q < bars*4 for q in kicks)
         i = round((s['start']+shift)*SR)
-        lag, score = check_hits(mono, i, kicks)
+        lag, score = check_hits(mono, i, kicks, k)
         x = audio[:, i:i+samples(bars*4)].astype(float)
         rms = np.sqrt(np.mean(x*x))
         level = loudness[k] = 20*np.log10(rms)
@@ -93,4 +107,5 @@ def check():
 
 
 if __name__ == '__main__':
+    check_kicks()
     check()
