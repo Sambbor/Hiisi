@@ -43,7 +43,7 @@ export function createEvening(ctx, P, audio, ui, sleep) {
     else if (ph === 'main') { S.fill = Math.min(1, S.fill + dt/25); S.dusk = Math.max(0, S.dusk - dt/8); const i = st.idx + base; if (i !== lastIdx) { lastIdx = i; if (i === FINALE-2 && !E.jump) ui.banner('Viimeinen biisi'); } E.finale = i === FINALE && !E.jump && seg === 'drop2';
       if (seg.startsWith('dawn')) { E.finale = E.jump = false; to('dawn'); } }
     else if (ph === 'dawn' || ph === 'over') { dawnT += dt; S.dawn = Math.min(1, dawnT/92); S.leave = Math.max(0, Math.min(1, (dawnT-7)/100)); S.awake = Math.max(0, S.awake - dt*.5);
-      if (P.z < 188) inField = true; if (dawnT > 20 && S.view !== 'dj') once('e', () => ui.whisper('Aurinko nousee lavan oikealta puolelta')); if (ph === 'dawn' && (dawnT > 104 || inField && P.z > 193)) { to('over'); E.stats.minutes = Math.round((S.time-E.stats.t0)/60); ui.end(E.stats); } }
+      if (P.z < 188) inField = true; if (dawnT > 20) once('e', () => ui.whisper('Aurinko nousee lavan oikealta puolelta')); if (ph === 'dawn' && (dawnT > 104 || inField && P.z > 193)) { to('over'); E.stats.minutes = Math.round((S.time-E.stats.t0)/60); ui.end(E.stats); } }
     if (S.awake > 0 && !E.wasAwake) E.stats.awake++; E.wasAwake = S.awake > 0;
   };
   return E;

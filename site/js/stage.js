@@ -81,7 +81,6 @@ export function createStage(THREE, ctx) {
       if (nb && ib%4 === 0) { const q = ib%16; const pl = S.view === 'crowd' ? Math.max(-.30, Math.min(.30, Math.atan2(S.player.x, S.player.z+9))) : 0; lookT = q === 0 ? 0 : q === 4 ? .26 : q === 8 ? pl : -.26; } J.yaw.t = lookT; J.roll.t = lookT*-.22; w = sec === 'raw' ? 11 : 7; }
     pSec = sec; pb = b;
     if (roarT > 0) { roarT -= dt; const u = 1-roarT/roarLen, e = Math.min(1, u*7)*Math.min(1, roarT*4); S.roar = Math.max(0, e); J.jaw.t = .10 + .50*e; J.nod.t = -.16*Math.max(0, 1-u*6) + .10*e; J.z.t = 6.0*e; J.y.t = 2.2*e; J.open.t = .15*e; J.roll.t = Math.sin(S.time*41)*.010*e*calm; J.yaw.t *= .4; w = Math.max(w, 9); } else S.roar *= Math.exp(-dt*6);
-    if (S.view === 'dj') { J.z.t = Math.min(J.z.t, .5); J.y.t += 1.5; J.nod.t = Math.min(J.nod.t, .06); }
     const n = Math.max(1, Math.ceil(dt*w/.35)), h = dt/n; for (const k in J) { const j = J[k], ww = k === 'jaw' ? w*1.7 : k === 'yaw' ? w*.45 : w; for (let i = 0; i < n; i++) { j.d += ((j.t-j.v)*ww*ww - 2*.72*ww*j.d)*h; j.v += j.d*h; } if (!Number.isFinite(j.v)) j.v = j.d = 0; }
     head.position.set(PIV[0]+J.x.v, PIV[1]+J.y.v, PIV[2]+J.z.v); head.rotation.set(J.nod.v + kick*.012*S.energy*calm, J.yaw.v, J.roll.v); jaw.rotation.x = Math.max(-.05, J.jaw.v) - .03;
     antlers.rotation.y = -J.yaw.v*.35; wings[0].rotation.set(-J.open.v*.25, J.open.v*.7, -J.open.v); wings[1].rotation.set(-J.open.v*.25, -J.open.v*.7, J.open.v);

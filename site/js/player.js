@@ -1,20 +1,23 @@
-// First-person walking, looking, jumping, own arms, DJ view and drone camera.
+// First-person walking, looking, jumping, own arms, sound desk (FOH) view and drone camera.
 import { nearPath, pathAt } from './woods-lib.js'; import { WALK_M_PER_BEAT, JOG_M_PER_BEAT } from './dances.js';
 export function createPlayer(THREE, ctx, canvas, stickEl) {
   const { camera, S, U, scene } = ctx, keys = new Set();
   const P = { yaw:0, pitch:.25, x:0, z:47, y:0, vy:0, hands:false, phone:false, third:false, thirdK:0, ride:false, dancing:false, pushX:0, pushZ:0, faceYaw:0, walking:false, walkPhase:0, flag:0, up:0, upT:false, moved:false, onJump:null, dragging:false };
   let bobK=0; const np={}, np2={};
-  const dj = { yaw:Math.PI, pitch:-.1 };
+  // FOH: the operator stands behind the lighting desk, input moves the target and the camera glides after it
+  const FOH = { yaw:0, pitch:.12, yawMax:1.15, pitchMin:-.35, pitchMax:.95 }, foh = { yaw:0, pitch:.12, cy:0, cp:.12, idle:0, sky:0 };
+  const fohAim = (y,p) => { foh.yaw=Math.max(-FOH.yawMax,Math.min(FOH.yawMax,y)); foh.pitch=Math.max(FOH.pitchMin,Math.min(FOH.pitchMax,p)); foh.idle=0; };
+  P.resetFoh = (snap=false) => { fohAim(FOH.yaw,FOH.pitch); if(snap){ foh.cy=foh.yaw; foh.cp=foh.pitch; foh.sky=0; } };
   let camYaw=.55, camPitch=.16, vx=0, vz=0, rideK=0, wasThird=false;
   let fsw=0, lastYaw=0, still=0, lastPitch=0;
   let mvx=0, mvy=0, stick=null, look=null, hold=0, shake=0, lx=0, ly=0;
 
   // --- input
-  const cur=()=>S.view==='dj'?dj:P;
-  function turn(dx,dy,k){ if(S.view==='crowd'&&P.third){ if(P.dancing){ camYaw-=dx*k; } else P.yaw-=dx*k; camPitch=Math.max(-.12,Math.min(1.1,camPitch+dy*k)); P.moved=true; return; } const c=cur(); c.yaw-=dx*k; c.pitch=Math.max(-1.1,Math.min(1.35,c.pitch-dy*k)); P.moved=true; }
+  function turn(dx,dy,k){ if(S.view==='crowd'&&P.third){ if(P.dancing){ camYaw-=dx*k; } else P.yaw-=dx*k; camPitch=Math.max(-.12,Math.min(1.1,camPitch+dy*k)); P.moved=true; return; }
+    if(S.view==='foh'){ fohAim(foh.yaw-dx*k,foh.pitch-dy*k); return; } P.yaw-=dx*k; P.pitch=Math.max(-1.1,Math.min(1.35,P.pitch-dy*k)); P.moved=true; }
   canvas.addEventListener('pointerdown',e=>{ if(S.view==='drone')return;
     if(e.pointerType==='mouse'){ P.dragging=true; lx=e.clientX; ly=e.clientY;
-      if(!P.dancing&&!document.pointerLockElement) try{ canvas.requestPointerLock?.()?.catch?.(()=>{}); }catch{} return; }
+      if(S.view==='crowd'&&!P.dancing&&!document.pointerLockElement) try{ canvas.requestPointerLock?.()?.catch?.(()=>{}); }catch{} return; }
     canvas.setPointerCapture?.(e.pointerId);
     if(S.view==='crowd' && !P.dancing && e.clientX<innerWidth*.45 && !stick){ stick={id:e.pointerId,x:e.clientX,y:e.clientY}; stickEl.hidden=false; stickEl.style.left=e.clientX+'px'; stickEl.style.top=e.clientY+'px'; }
     else if(!look) look={id:e.pointerId,x:e.clientX,y:e.clientY}; });
@@ -97,9 +100,11 @@ export function createPlayer(THREE, ctx, canvas, stickEl) {
         a.set(P.x,ty+(portrait?.4:.55),P.z); camera.position.set(px,py,pz); b.set(P.x,ty+.35,P.z); camera.lookAt(b.x-Math.sin(ang)*1.0,ty+.62-camPitch*.5+P.up*(portrait?1.75:1.45),b.z-Math.cos(ang)*1.0); camera.position.lerp(a.set(P.x,eye,P.z),1-e); fov=(portrait?80:64)+P.up*(portrait?8:18); }
       else fov+=S.calm?0:S.kick*S.energy*.9;
       S.third=P.thirdK>.35?1:0; S.player.x=P.x; S.player.y=1.72+P.y; S.player.z=P.z;
-    } else if(S.view==='dj'){
-      if(keys.has('ArrowLeft')||keys.has('KeyA'))dj.yaw+=dt*1.5; if(keys.has('ArrowRight')||keys.has('KeyD'))dj.yaw-=dt*1.5;
-      const near=S.calm?0:S.kick*S.energy*.01; camera.position.set(0,8.85+Math.abs(Math.sin(S.beat*Math.PI))*.05*S.energy-near,-2.6); camera.rotation.set(dj.pitch+near*.3,dj.yaw,0); fov=portrait?92:78;
+    } else if(S.view==='foh'){
+      const h=(keys.has('ArrowLeft')||keys.has('KeyA')?1:0)-(keys.has('ArrowRight')||keys.has('KeyD')?1:0), v=(keys.has('ArrowUp')||keys.has('KeyW')?1:0)-(keys.has('ArrowDown')||keys.has('KeyS')?1:0); if(h||v)fohAim(foh.yaw+h*dt*1.1,foh.pitch+v*dt*.7);
+      foh.idle+=dt; foh.sky+=((S.droneShow&&foh.idle>1.2?Math.max(0,.52-foh.pitch):0)-foh.sky)*Math.min(1,dt*.9); // glance up at the drones, as in the crowd
+      const e=1-Math.exp(-dt*11); foh.cy+=(foh.yaw-foh.cy)*e; foh.cp+=(foh.pitch-foh.cp)*e;
+      const k=S.calm?0:S.kick*S.energy*.012; camera.position.set(0,(S.hall?4.05:6.55)-k,67.8); camera.rotation.set(foh.cp+foh.sky+k*.3,foh.cy,Math.sin(S.time*.6)*.002); fov+=k*40; // the bass shakes the scaffold a little
     } else {
       const len=S.section==='gate'?160:32; let t=(S.beat-shotBeat)/len; if(t>=1||t<0){P.cut();t=0;}
       const e=t*t*(3-2*t), sh=S.hall?HSH[S.section==='gate'?1:shot%8]:S.section==='gate'?SH[1]:sky?SKY[shot]:SH[shot]; mix(a,sh[0],sh[1],S.section==='gate'?.18+.3*(.5-.5*Math.cos(t*6.283)):e); mix(b,sh[2],sh[3],e); if(S.section==='gate'){ b.set(0,S.hall?(portrait?13:9):portrait?12:9,-2); if(S.hall){ a.z=62-10*Math.cos(t*6.283); a.y=9; } } camera.position.copy(a); camera.lookAt(b); fov=portrait?84:58;
@@ -107,7 +112,7 @@ export function createPlayer(THREE, ctx, canvas, stickEl) {
     }
     if(Math.abs(camera.fov-fov)>.02){ camera.fov+=(fov-camera.fov)*Math.min(1,dt*18); camera.updateProjectionMatrix(); }
     // arms
-    const up=S.view==='crowd'&&P.thirdK>.3?0:S.view==='crowd'?(P.hands||P.phone||P.flag?1:P.y>.02?.55:0):S.view==='dj'?(P.hands?1:0):0;
+    const up=S.view==='crowd'&&P.thirdK>.3?0:S.view==='crowd'?(P.hands||P.phone||P.flag?1:P.y>.02?.55:0):0; // no arms at the desk or in the air
     raise+=(up-raise)*Math.min(1,dt*9); ph+=((P.phone&&S.view==='crowd'?1:0)-ph)*Math.min(1,dt*10); arms.visible=raise>.02&&P.thirdK<.35; flagM.visible=S.view==='crowd'&&P.flag>0&&P.thirdK<.35; if(flagM.visible){ flagM.material.uniforms.kind.value=P.flag; fsw+=((P.yaw-lastYaw)*-9-fsw*2.2)*Math.min(1,dt*6); flagM.rotation.set(.10+.05*Math.sin(S.beat*Math.PI*.5),-.10,-.10+fsw*.4+.14*Math.sin(S.beat*Math.PI*.25)); flagM.scale.setScalar(portrait?.36:.50); flagM.position.set(portrait?.175:.345,-1.13+raise*.47,-.595); mat.uniforms.fist.value+=(1-mat.uniforms.fist.value)*Math.min(1,dt*8); } else mat.uniforms.fist.value*=Math.exp(-dt*8); lastYaw=P.yaw; phone.visible=ph>.3;
     const pump=Math.exp(-S.beatPhase*3.2)*.05*(P.phone?.1:1)*Math.min(1,S.energy+.2), y=-.62+raise*.47, wx=portrait?.17:.33, sway=Math.sin(S.beat*Math.PI*.5)*.02;
     R.position.set(wx*(1-ph*.45)+sway,y+pump,-.62); R.rotation.set(-.28*(1-ph)-.04*ph,ph*.1,-.1*(1-ph)+sway); 

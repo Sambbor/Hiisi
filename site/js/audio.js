@@ -2,9 +2,11 @@
 // Usage: const audio = await createAudio({base:'audio/', onProgress}); (click) audio.unlock(); audio.start('intro'); each frame: audio.state()
 const ORDER = ['intro','break','build','drop','raw','break','build','drop2','raw','drop'];   // then loops to index 1
 const RATE = 44100, KICK_TAU = .095, LOOKAHEAD = 3.2;
+const FOH_PLACE = { low: .5, mid: .5, high: 0, music: .96, verb: .1, crowd: .95 };
 const PLACES = {   // eq: lowshelf 90 Hz, peak 900 Hz, highshelf 5 kHz (dB); music, reverb and crowd levels
   crowd: { low: 1.5, mid: 0,    high: -1,  music: 1,   verb: .07, crowd: 1 },
-  dj:    { low: -1,  mid: 0,    high: -2,  music: .84, verb: .035, crowd: 1.7 },
+  foh:   FOH_PLACE,
+  dj:    FOH_PLACE,
   drone: { low: -1,  mid: -1.5, high: -6.5, music: .74, verb: .26, crowd: .6 },
 };
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
@@ -53,7 +55,7 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
 
   // ---------- context + graph ----------
   function unlock() {   // call synchronously inside a click/touch handler
-    if (!live) session('playback');
+    if (!live || live.source !== 'mic') session('playback');
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new FriendlyError('Selain ei tue Web Audio -ääntä.');
       try { ctx = new AC({ sampleRate: RATE, latencyHint: 'balanced' }); } catch (e) { ctx = new AC(); }
@@ -239,34 +241,73 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   }
   function useBuiltIn(section) { if (mode === 'built' && running && !section) return; stopLive(); section = section || 'break'; stopAll(.5); custom = null; if (api.isReady && ctx) start(section); }
 
-  // ---------- live listening: follow music playing in the room (microphone, analysed only, never played or stored) ----------
+  // ---------- live listening: microphone or browser tab/system audio (analysed only, never routed to speakers or stored) ----------
   let live = null, liveGen = 0;
   const NO_MIC = 'Mikrofoni ei ole käytettävissä tässä näkymässä. Avaa peli selaimessa ja salli mikrofoni.';
-  async function listen({ onLevel = null, liveSfx = false, latency = null } = {}) {   // call from a click; latency = extra seconds if visuals run late (+) or early (-)
-    const g = ++liveGen, md = navigator.mediaDevices; if (!md || !md.getUserMedia) throw new FriendlyError(NO_MIC);
-    session('play-and-record'); let stream, c = null;
-    try { stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
-    catch (e) { if (!live) session('playback'); const n = e && e.name; throw new FriendlyError(n === 'NotFoundError' || n === 'OverconstrainedError' ? 'Mikrofonia ei löytynyt. Kytke mikrofoni ja yritä uudelleen.' : n === 'NotReadableError' || n === 'AbortError' ? 'Mikrofoni on toisen ohjelman käytössä. Sulje se ja yritä uudelleen.' : NO_MIC); }
-    const kill = () => { stream.getTracks().forEach(t => t.stop()); if (c) c.close().catch(() => {}); };
+  const NO_TAB = 'Selain ei tue välilehden äänen jakoa tässä laitteessa. Käytä tietokoneen Chrome- tai Edge-selainta, tai kokeile mikrofonikuuntelua.';
+  const TAB_CONSTRAINTS = {
+    video: { width: { ideal: 1 }, height: { ideal: 1 }, frameRate: { ideal: 1 } },
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
+    preferCurrentTab: false, selfBrowserSurface: 'exclude', systemAudio: 'include', surfaceSwitching: 'include',
+  };
+  const TAB_FALLBACK = { video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } };
+  const canTab = () => !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+  async function listen({ source = 'mic', onLevel = null, liveSfx, latency = null } = {}) {   // call from a click; latency = extra seconds if visuals run late (+) or early (-)
+    const isTab = source === 'tab', g = ++liveGen, md = navigator.mediaDevices;
+    if (liveSfx === undefined) liveSfx = isTab;
+    if (isTab ? !canTab() : !md || !md.getUserMedia) throw new FriendlyError(isTab ? NO_TAB : NO_MIC);
+    if (!isTab) session('play-and-record');
+    let stream, c = null;
+    if (isTab) {
+      try {
+        try { stream = await md.getDisplayMedia(TAB_CONSTRAINTS); }
+        catch (e) { if (e && (e.name === 'OverconstrainedError' || e.name === 'TypeError')) stream = await md.getDisplayMedia(TAB_FALLBACK); else throw e; }
+      } catch (e) {
+        const n = e && e.name;
+        throw new FriendlyError(n === 'NotAllowedError' || n === 'AbortError'
+          ? 'Äänen jako peruttiin. Valitse musiikkivälilehti ja laita rasti äänen jakoon.'
+          : 'Välilehden ääntä ei voitu jakaa. Tarkista selaimen luvat ja yritä uudelleen.');
+      }
+      if (!stream.getAudioTracks().length) {
+        stream.getTracks().forEach(t => t.stop());
+        throw new FriendlyError('Ääntä ei jaettu. Valitse välilehti (esim. Spotify tai YouTube) ja laita rasti kohtaan "Jaa välilehden ääni" (tai "Jaa järjestelmän ääni").');
+      }
+    } else {
+      try { stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+      catch (e) { if (!live) session('playback'); const n = e && e.name; throw new FriendlyError(n === 'NotFoundError' || n === 'OverconstrainedError' ? 'Mikrofonia ei löytynyt. Kytke mikrofoni ja yritä uudelleen.' : n === 'NotReadableError' || n === 'AbortError' ? 'Mikrofoni on toisen ohjelman käytössä. Sulje se ja yritä uudelleen.' : NO_MIC); }
+    }
+    const audioTrack = stream.getAudioTracks()[0], videoTracks = isTab ? stream.getVideoTracks() : [];
+    // Keep 1x1@1fps video track disabled instead of stopping it: stopping video kills desktop/tab capture on some OSes.
+    for (const vt of videoTracks) vt.enabled = false;
+    const audioStream = isTab ? new MediaStream([audioTrack]) : stream;
+    const kill = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (audioStream !== stream) audioStream.getTracks().forEach(t => t.stop());
+      if (c) c.close().catch(() => {});
+    };
     if (g !== liveGen) { kill(); return false; }
     try {
-      c = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); c.resume().catch(() => {});   // own context: runs at the microphone's rate
-      const src = c.createMediaStreamSource(stream), mute = c.createGain(); mute.gain.value = 0; mute.connect(c.destination);
-      const set = stream.getAudioTracks()[0].getSettings ? stream.getAudioTracks()[0].getSettings() : {}, L = { ctx: c, kill, tk: new LiveTracker(), src, node: null, onLevel, liveSfx, lat: clamp((set.latency || .01) + .018, .01, .15) + (latency || 0), o1: 1e9, o2: 1e9, oT: 0, disp: 0, last: 0, kT: -9, kV: 0, lvT: 0, lockSeen: 0 };
+      c = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); c.resume().catch(() => {});   // own context: runs at the capture rate
+      const src = c.createMediaStreamSource(audioStream), mute = c.createGain(); mute.gain.value = 0; mute.connect(c.destination);
+      const set = audioTrack.getSettings ? audioTrack.getSettings() : {};
+      const baseLat = isTab ? clamp((set.latency || .008) + .008, .005, .12) : clamp((set.latency || .01) + .018, .01, .15);
+      const L = { source: isTab ? 'tab' : 'mic', ctx: c, kill, tk: new LiveTracker(), src, node: null, onLevel, liveSfx, lat: baseLat + (latency || 0), o1: 1e9, o2: 1e9, oT: 0, disp: 0, last: 0, kT: -9, kV: 0, lvT: 0, lockSeen: 0 };
       const feed = (f, n) => { L.tk.push(f, n); const p = performance.now() / 1000, o = p - L.tk.time; if (p - L.oT > 2.5) { L.oT = p; L.o2 = L.o1; L.o1 = o; } else if (o < L.o1) L.o1 = o; if (L.onLevel && p - L.lvT > .06) { L.lvT = p; L.onLevel(L.tk.level, L.tk.locked); } };
       try {
         const code = `const FE=${frontEnd.toString().replace(/^export\s+/, '')};registerProcessor('hiisi-mic',class extends AudioWorkletProcessor{constructor(){super();this.f=FE(sampleRate);this.o=new Float32Array(64);this.b=[];this.z=new Float32Array(128);}process(i){const c=i[0]&&i[0][0]||this.z,k=this.f.push(c,this.o);for(let q=0;q<k;q++)this.b.push(this.o[q]);if(this.b.length>=12){const m=Float32Array.from(this.b);this.b.length=0;this.port.postMessage(m,[m.buffer]);}return true;}});`;
         const u = URL.createObjectURL(new Blob([code], { type: 'text/javascript' })); try { await c.audioWorklet.addModule(u); } finally { URL.revokeObjectURL(u); }
-        L.node = new AudioWorkletNode(c, 'hiisi-mic', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' }); L.node.port.onmessage = e => { if (live === L) feed(e.data, e.data.length); };
-      } catch (e) {   // worklet blocked: older node on the main thread
+        L.node = new AudioWorkletNode(c, 'hiisi-mic', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers' }); L.node.port.onmessage = e => { if (live === L) feed(e.data, e.data.length); };
+      } catch (e) {   // worklet blocked: older node on the main thread (1 input channel downmixes stereo to mono)
         const fe = frontEnd(c.sampleRate), out = new Float32Array(256); L.node = c.createScriptProcessor(512, 1, 1); L.lat += 512 / c.sampleRate; L.node.onaudioprocess = ev => { const k = fe.push(ev.inputBuffer.getChannelData(0), out); if (live === L) feed(out, k); };
       }
       if (g !== liveGen) { kill(); return false; }
-      src.connect(L.node).connect(mute); stopLive(); liveGen = g; pendingStart = null; stopAll(.4); custom = null; mode = 'live'; paused = false; running = true; live = L; session('play-and-record'); if (ctx) ctx.resume().catch(() => {}); crowdNow.t = 0; crowd();
-      stream.getAudioTracks()[0].onended = () => { if (live === L) { stopListening(); if (api.onliveend) api.onliveend('Mikrofoni irtosi, joten kuuntelu loppui.'); } };
+      src.connect(L.node).connect(mute); stopLive(); liveGen = g; pendingStart = null; stopAll(.4); custom = null; mode = 'live'; paused = false; running = true; live = L; session(isTab ? 'playback' : 'play-and-record'); if (ctx) ctx.resume().catch(() => {}); crowdNow.t = 0; crowd();
+      const onEnd = () => { if (live === L) { stopListening(); if (api.onliveend) api.onliveend(isTab ? 'Välilehden äänen jako päättyi.' : 'Mikrofoni irtosi, joten kuuntelu loppui.'); } };
+      audioTrack.onended = onEnd; for (const vt of videoTracks) vt.onended = onEnd;
       return true;
     } catch (e) { kill(); if (!live) session('playback'); console.error(e); throw new FriendlyError('Kuuntelua ei saatu käyntiin. Kokeile toista selainta.'); }
   }
+  const listenTab = ({ onLevel = null, liveSfx = true, latency = null } = {}) => listen({ source: 'tab', onLevel, liveSfx, latency });
   const session = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch (e) {} };
   function stopLive() { liveGen++; if (!live) return; const L = live; live = null; if (L.node) { L.node.onaudioprocess = null; if (L.node.port) L.node.port.onmessage = null; try { L.src.disconnect(); L.node.disconnect(); } catch (e) {} } L.kill(); running = false; st.live = st.locked = false; st.level = 0; if (mode === 'live') mode = 'built'; session('playback'); }
   function stopListening(section = 'break') { if (!live) { liveGen++; return; } stopLive(); if (api.isReady) start(section); }
@@ -310,13 +351,14 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   function crowd({ energy = 0, mood = 0, level = 1 } = {}) {   // call every frame
     if (!N) return; const t = ctx.currentTime; if (t - crowdNow.t < .1) return; crowdNow.t = t;
     const quiet = (st.section === 'break' || st.section === 'build' || st.section === 'hush' ? 1.35 : 1) * level * Math.pow(1 - far, 1.6);   // the crowd is heard best when the kick is gone
-    const b = live ? 0 : (.16 + .12 * mood) * quiet, r = live ? 0 : clamp((.02 + .20 * mood * mood + .07 * mood * energy) * quiet, 0, .4);   // silent while the microphone listens
+    const liveCrowd = !live ? 1 : live.source === 'tab' ? .45 : 0;   // silent on mic (no feedback), subtle ambiance on tab audio
+    const b = liveCrowd * (.16 + .12 * mood) * quiet, r = liveCrowd * clamp((.02 + .20 * mood * mood + .07 * mood * energy) * quiet, 0, .4);
     if (Math.abs(b - crowdNow.bed) > .004) { crowdNow.bed = b; N.bed.gain.setTargetAtTime(b, t, .5); } if (Math.abs(r - crowdNow.roar) > .004) { N.roar.gain.setTargetAtTime(r, t, r > crowdNow.roar ? .25 : .9); crowdNow.roar = r; }
   }
   const SFX = { cheer: [.55, 0, .05, 1], hey: [.75, 0, .03, 1], flame: [.62, 0, .08, 1], co2: [.4, 0, .06, 1], firework: [.8, .28, .14, 0], confetti: [.6, 0, .08, 0], horn: [.42, 0, 0, 1], elk: [.55, 0, .05, 1], swan: [.50, 0, .05, 1], step1: [.5, 0, .14, 1], step2: [.5, 0, .14, 1], step3: [.5, 0, .14, 1], beep: [.5, 0, 0, 1] };   // gain, delay, rate jitter, (reserved)
   const lastSfx = {}; let voices = 0;
   function sfx(name, { gain: g = 1, pan = 0, delay = 0 } = {}) {
-    const d = SFX[name]; if (!d || !N || !fxBuf || ctx.state !== 'running' || live && !live.liveSfx) return false; if (live) g *= .35; const t = ctx.currentTime; if (voices > 14 || t - (lastSfx[name] ?? -1) < .05) return false; lastSfx[name] = t;
+    const d = SFX[name]; if (!d || !N || !fxBuf || ctx.state !== 'running' || live && !live.liveSfx) return false; if (live) g *= live.source === 'tab' ? .62 : .35; const t = ctx.currentTime; if (voices > 14 || t - (lastSfx[name] ?? -1) < .05) return false; lastSfx[name] = t;
     const it = meta.fx.items[name]; if (!it) return false; const s = ctx.createBufferSource(), v = gain(d[0] * g); s.buffer = it.buf || fxBuf; s.playbackRate.value = 1 + (Math.random() * 2 - 1) * d[2]; let o = v;
     if (pan && ctx.createStereoPanner) { o = ctx.createStereoPanner(); o.pan.value = clamp(pan, -1, 1); v.connect(o); }
     s.connect(v); o.connect(N.sfx); voices++; s.onended = () => { voices--; o.disconnect(); v.disconnect(); }; s.start(t + d[1] + delay, it.start + (it.buf ? it.shift : fxShift), it.dur); return true;
@@ -328,8 +370,8 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
   function setVolume(v) { volume = clamp(v, 0, 1); if (N) N.vol.gain.setTargetAtTime(volume * volume, ctx.currentTime, .03); }
 
   const warm = () => ['warm1', 'warm2', 'warm3'].filter(k => meta && meta.segments[k]);
-  const api = { cutSilence, wakeAt, clock: () => ctx ? audible() : 0, get bus() { return N && { sfx: N.sfx, echo: N.throwIn }; }, warm, loadEvening, playlist, setFar, ambient, ready, isReady: false, isEvening: false, unlock, start, queue, state, loadCustom, playLoaded, useBuiltIn, seek, pause, resume, setVolume, crowd, sfx, setPlace, setRoom, listen, stopListening, setTempo, onended: null, onliveend: null, get live() { return !!live; }, get soft() { return live ? !live.tk.locked || live.tk.soft : mode === 'custom' && !!custom && custom.kind === 'general'; }, get confidence() { return live ? (live.tk.locked ? live.tk.conf : 0) : mode === 'custom' && custom ? custom.confidence : 1; },
-    get queued() { return queuedName; }, get paused() { return paused; }, get trackName() { return live ? 'Huoneen musiikki' : mode === 'custom' && custom ? custom.name : (meta ? meta.title : 'HIISI'); }, get context() { return ctx; }, get output() { return N && N.vol; },
+  const api = { cutSilence, wakeAt, clock: () => ctx ? audible() : 0, get bus() { return N && { sfx: N.sfx, echo: N.throwIn }; }, warm, loadEvening, playlist, setFar, ambient, ready, isReady: false, isEvening: false, unlock, start, queue, state, loadCustom, playLoaded, useBuiltIn, seek, pause, resume, setVolume, crowd, sfx, setPlace, setRoom, listen, listenTab, stopListening, setTempo, onended: null, onliveend: null, get live() { return !!live; }, get liveSource() { return live ? live.source : null; }, get canListenTab() { return canTab(); }, get soft() { return live ? !live.tk.locked || live.tk.soft : mode === 'custom' && !!custom && custom.kind === 'general'; }, get confidence() { return live ? (live.tk.locked ? live.tk.conf : 0) : mode === 'custom' && custom ? custom.confidence : 1; },
+    get queued() { return queuedName; }, get paused() { return paused; }, get trackName() { return live ? (live.source === 'tab' ? 'Välilehden ääni' : 'Huoneen musiikki') : mode === 'custom' && custom ? custom.name : (meta ? meta.title : 'HIISI'); }, get context() { return ctx; }, get output() { return N && N.vol; },
     get duration() { return mode === 'custom' && custom ? custom.duration : 0; }, get position() { return mode === 'custom' && custom && cur ? st.progress * custom.duration : 0; }, get sections() { return mode === 'custom' && custom ? custom.sections : null; } };
   return api;
 }

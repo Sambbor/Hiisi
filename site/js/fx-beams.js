@@ -1,5 +1,5 @@
 // Moving-head beams (instanced volumetric ribbons) and source flares.
-import { strip, inst, mesh, clamp, sat, fract, hash, hash2, smooth } from './fx-util.js';
+import { strip, inst, mesh, fract, hash, hash2, smooth } from './fx-util.js';
 
 const VS=`attribute vec4 iA,iB,iC; uniform vec3 uCam; uniform float uPx; varying vec3 vP,vC,vD; varying float vA,vW,vX,vG;
 void main(){ float L=iA.w, x=position.x; vec3 P=iA.xyz+iB.xyz*L*x; float w=(.20+.0195*L*x)*iB.w; vec3 q=uCam-P; float d=length(q);
@@ -73,9 +73,7 @@ export function createBeams(THREE,ctx,anchors,com){
   const { Q,S }=ctx, src=anchors.heads, N=Math.min(Q.beams,src.length), T=N+3; // +2 eye beams, +1 followspot
   const heads=[]; let mx=1; for(const h of src) mx=Math.max(mx,Math.abs(h.p.x));
   const ys=src.map(h=>h.p.y).sort((a,b)=>a-b), y1=ys[(ys.length*.34)|0], y2=ys[(ys.length*.68)|0];
-  for(let i=0;i<N;i++){ const h=src[Math.floor((i+.5)*src.length/N)]; const g=h.p.y<=y1?0:h.p.y<=y2?1:2; heads.push({src:h.row==='antler'?h.p:null,x:h.p.x,y:h.p.y,z:h.p.z,nx:h.n.x,ny:h.n.y,nz:h.n.z,u:h.p.x/mx,g,k:i,o:0,sx:h.p.x,sy:h.p.y,sz:h.p.z}); }
-  // field positions (delay towers + field edges) used for the mid rig when the camera stands on the DJ booth
-  { const m=heads.filter(h=>h.g===1); m.forEach((h,i)=>{ const s=i&1?1:-1, t=(i>>1)/Math.max(1,(m.length>>1)-1); if(i%4<2){ h.fx=s*(52+26*t);h.fy=2.5;h.fz=22+125*t; } else { h.fx=s*(38+(i%8<4?-1.5:1.5));h.fy=15;h.fz=i%16<8?60:110; } }); }
+  for(let i=0;i<N;i++){ const h=src[Math.floor((i+.5)*src.length/N)]; const g=h.p.y<=y1?0:h.p.y<=y2?1:2; heads.push({src:h.row==='antler'?h.p:null,x:h.p.x,y:h.p.y,z:h.p.z,nx:h.n.x,ny:h.n.y,nz:h.n.z,u:h.p.x/mx,g,k:i,o:0}); }
   for(let g=0;g<3;g++) heads.filter(h=>h.g===g).sort((a,b)=>a.x-b.x).forEach((h,i)=>h.o=i);
   const eye=i=>{ const e=anchors.eyes?.[i]; return {ref:e,x:e?e.x:(i?2.6:-2.6),y:e?e.y:26,z:e?e.z:0,u:i?.05:-.05,g:3,k:N+i,o:i}; };
   heads.push(eye(0),eye(1),{x:38,y:16,z:60,u:.6,g:4,k:N+2,o:0});
@@ -90,7 +88,7 @@ export function createBeams(THREE,ctx,anchors,com){
   const fg=strip(THREE,1,F), FA=inst(THREE,fg,'iA',F), FC=inst(THREE,fg,'iC',F);
   const fm=mesh(THREE,fg,{vertexShader:FVS,fragmentShader:FFS,uniforms:{uCam:com.uCam}},30);
   const blind=[]; for(let i=0;i<NB;i++){ const h=src[Math.floor((i+.5)*src.length/NB)]; blind.push(h.p); }
-  const o=[0,1,0], c=[0,0,0]; let wasDj=false;
+  const o=[0,1,0], c=[0,0,0];
   // colour modes -> linear rgb in c
   const colour=(mode,h,b,white)=>{ const a=S.colA,e=S.colB; let k=0;
     switch(mode){ case 'a':k=0;break; case 'b':k=1;break; case 'alt':k=h.o&1;break; case 'group':k=h.g===1?1:0;break; case 'groupInv':k=h.g===1?0:1;break;
@@ -101,15 +99,13 @@ export function createBeams(THREE,ctx,anchors,com){
   const setFlare=(i,x,y,z,size,r,gg,b,star)=>{ const j=i*4,a=FA.array,q=FC.array; a[j]=x;a[j+1]=y;a[j+2]=z;a[j+3]=size; q[j]=r;q[j+1]=gg;q[j+2]=b;q[j+3]=star; };
 
   function update(dt,R,b,ph,master){
-    const dj=S.view==='dj'; if(dj!==wasDj){ wasDj=dj; for(const h of heads) if(h.g===1){ h.x=dj?h.fx:h.sx;h.y=dj?h.fy:h.sy;h.z=dj?h.fz:h.sz; h.u=clamp(h.x/mx,-1,1); } }
     if(S.calm){ ph*=.5; b*=.25; }
     const cam=com.uCam.value, r=R.beam, aim=AIM[r.aim]||AIM.up, aim2=r.aim2?AIM[r.aim2]:null, dim=DIM[r.dim]||DIM.all;
     const k1=1-Math.exp(-dt*r.rate*1.7), dn=S.calm?2.2:r.decay, up=S.calm?3:60, a=A.array,bb=B.array,cc=C.array;
-    for(const h of heads) if(h.src&&!(dj&&h.g===1)){ h.x=h.src.x; h.y=h.src.y; h.z=h.src.z; } // fixtures on the moving antlers
+    for(const h of heads) if(h.src){ h.x=h.src.x; h.y=h.src.y; h.z=h.src.z; } // fixtures on the moving antlers
     for(let i=0;i<T;i++){ const h=heads[i], j=i*4, q=i*3; let L, w=r.width, white=r.white;
       if(i<N){ (aim2&&h.g===r.g2?aim2:aim)(o,h,ph);
-        if(dj){ if(h.g===1){ o[2]=-Math.abs(o[2])*.35; o[0]=o[0]*.7-h.u*.35; o[1]=Math.max(.6,Math.abs(o[1])); } else { const l=1/Math.hypot(o[0],o[1],o[2]); o[0]*=l;o[1]=o[1]*l*.42+.05;o[2]=Math.abs(o[2]*l)+.75; } }
-        L=dim(h,b,S,r.roll)*r.int*(h.g===0?r.g0:h.g===1?r.gm:r.gt); if(dj&&h.g===1) L=Math.max(L,.3*r.int*(r.dim==='off'?0:1));
+        L=dim(h,b,S,r.roll)*r.int*(h.g===0?r.g0:h.g===1?r.gm:r.gt);
       } else if(i===N+2){ const p=R.spot; h.x=(p?p.side:1)*38; h.y=16.5; h.z=60; o[0]=(p?p.x:0)-h.x; o[1]=.1-h.y; o[2]=(p?p.z:0)-h.z; L=p?p.lv*.85:0; w=1.25; white=0; }
       else { const s=i-N?1:-1; if(h.ref){ h.x=h.ref.x;h.y=h.ref.y;h.z=h.ref.z; } // Hiisi's eyes: two heavy searchlights
         o[0]=Math.sin(ph*.17)*22+s*7-h.x; o[1]=2-h.y; o[2]=46+12*Math.sin(ph*.23); L=r.eyes*1.2; w=1.9; white=0; }

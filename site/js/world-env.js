@@ -87,6 +87,36 @@ export function forest(THREE, un, tier) {
   return group;
 }
 
+// The operator's side of the FOH desk (faces +z): three console wings with faders, keys and encoders, six screens above them. y = top of the desk, z = tower centre. Shared with the hall.
+export function fohDesk(THREE, un, y, z) {
+  const p = [], n = [], q = [], s = []; // q = metres on the panel, s = size + kind (0 console, 1 screen) + seed
+  const quad = (x, w, y0, z0, y1, z1, kind, seed) => { const h = Math.hypot(y1-y0, z1-z0), N = [0, (z0-z1)/h, (y1-y0)/h]; for (const [i, j] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) { p.push(x+(i-.5)*w, j ? y1 : y0, j ? z1 : z0); n.push(...N); q.push(i*w, j*h); s.push(w, h, kind, seed); } };
+  for (const [x, w, k] of [[-2.05,1.7,1],[0,2.2,2],[2.05,1.7,3]]) { quad(x, w, y+.02, z-2.66, y+.17, z-3.10, 0, k); quad(x, w, y-.14, z-2.66, y+.02, z-2.66, 2, k); }
+  for (let i = 0; i < 6; i++) quad(-3.3+i*1.3, .80, y+.071, z-3.105, y+.546, z-3.226, 1, i); // on the monitors, leaning back towards the operator's eyes
+  const g = new THREE.BufferGeometry(), F = THREE.Float32BufferAttribute; g.setAttribute('position', new F(p, 3)); g.setAttribute('normal', new F(n, 3)); g.setAttribute('aQ', new F(q, 2)); g.setAttribute('aS', new F(s, 4));
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms:un, side:THREE.DoubleSide, vertexShader:`attribute vec2 aQ; attribute vec4 aS; varying vec3 vP,vN; varying vec2 vQ; varying vec4 vS; void main(){ vP=position; vN=normal; vQ=aQ; vS=aS; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
+    fragmentShader: FIELD + FAR_AIR + /* glsl */`varying vec3 vP,vN; varying vec2 vQ; varying vec4 vS;
+    vec3 hueOf(vec3 c){ return c/max(max(c.r,max(c.g,c.b)),.25); }
+    float bx(vec2 p, vec2 h){ vec2 d=abs(p)-h; float e=max(d.x,d.y), w=fwidth(e)+1e-4; return smoothstep(w,-w,e); } // filled box, antialiased
+    void main(){ vec3 A=hueOf(uColA), B=hueOf(uColB), W=vec3(.75,.85,1.), V=normalize(uCam-vP), g=vec3(0.), al=vec3(.030,.031,.036); float D=distance(vP,uCam), fine=smoothstep(30.,9.,D), sd=floor(vS.w+.5), slow=floor(uBeat);
+      if(vS.z<.5){ // console
+        float y=vQ.y/vS.y; al*=.75+.5*bx(vQ-vS.xy*.5,vS.xy*.5-.012);
+        if(y<.46){ float x=vQ.x/.075, i=floor(x), h=h21(vec2(i,sd)); vec2 c=vec2((fract(x)-.5)*.075,vQ.y-.035); float mv=h>.7?.5+.4*sin(uBeat*.785+i):.15+.8*fract(h*7.3); // motor faders, some of them move with the song
+          al=mix(al,vec3(.004),bx(c-vec2(0.,.075),vec2(.004,.075))); g+=mix(A,B,step(.5,fract(h*3.7)))*bx(c-vec2(0.,mv*.075),vec2(.0022,mv*.075))*.55; float cap=bx(c-vec2(0.,mv*.15),vec2(.020,.011)); al=mix(al,vec3(.16),cap); g=mix(g,W*.30,cap*step(abs(c.y-mv*.15),.0022)); }
+        else if(y<.80){ vec2 k=(vQ-vec2(0.,vS.y*.46))/vec2(.055,.040), i=floor(k); float h=h21(i+sd*13.), on=step(.60,h), bl=h>.90?step(.5,fract(uBeat*.5+h*9.))*(1.-uCalm)+.5*uCalm:1.; vec2 c=(fract(k)-.5)*vec2(.055,.040); float b=bx(c,vec2(.021,.014)); al=mix(al,vec3(.055),b);
+          vec3 kc=h>.86?W:h>.74?B:A; g+=kc*b*on*bl*(.16+.34*bx(c,vec2(.012,.006))); g+=vec3(1.,.55,.2)*b*(1.-on)*.012; }
+        else { float x=vQ.x/.11; vec2 c=vec2((fract(x)-.5)*.11,vQ.y-vS.y*.90); float r=length(c), a=atan(c.x,-c.y)/6.2832+.5, lv=h21(vec2(floor(x),sd+3.)); al=mix(al,vec3(.10),smoothstep(.023,.021,r)); g+=mix(A,W,.3)*smoothstep(.003,.001,abs(r-.029))*step(a,lv)*.8; } }
+      else if(vS.z<1.5){ vec2 u=vQ/vS.xy; vec3 k=vec3(.010,.013,.020); float m=mod(sd,3.); // screens
+        if(m<.5){ vec2 i=floor(u*vec2(8.,5.)), c=fract(u*vec2(8.,5.))-.5; float h=h21(i+sd*7.); vec3 t=i.y>3.5?W*.25:h<.4?A:h<.75?B:mix(A,B,.5); k+=t*bx(c,vec2(.42,.36))*(.10+.30*step(.72,h21(i+floor(uBeat*.25)))); }
+        else if(m<1.5){ float x=u.x*3.+floor(uBeat/16.), pl=fract(uBeat/16.), e=.10+.30*vn2(vec2(x*9.,sd))+.10*h21(vec2(floor(u.x*90.),floor(uBeat/16.))); float w=smoothstep(.012,0.,abs(u.y-.60)-e*.55); k+=mix(B*.18,A*.55,step(u.x,pl))*w; k+=W*bx(vec2(u.x-pl,u.y-.6),vec2(.004,.34))*.9; vec2 r=vec2(fract(u.x*12.)-.5,u.y-.12); k+=mix(A,B,step(.5,fract(floor(u.x*12.)*.5)))*bx(r,vec2(.38,.05))*(.10+.5*step(floor(u.x*12.),mod(slow,16.)*.75)*step(mod(slow,16.)*.75,floor(u.x*12.)+1.)); }
+        else { float r=u.y*9., i=floor(r), act=8.-mod(floor(uBeat/4.),7.)-1., on=step(abs(i-act),.1); float len=.25+.5*h21(vec2(i,sd)); k+=mix(B*.10,A*.55,on)*bx(vec2(u.x-.5,fract(r)-.5),vec2(.47,.40))*.45; k+=W*(.20+.6*on)*(bx(vec2(u.x-.17-len*.5,fract(r)-.5),vec2(len*.5,.10))+bx(vec2(u.x-.08,fract(r)-.5),vec2(.03,.12))); }
+        al=vec3(.004); g=k*1.15*step(max(abs(u.x-.5)/.49,abs(u.y-.5)/.485),1.); }
+      else al*=.6;
+      g*=mix(.45,1.,uDim)*(1.-.6*smoothstep(.2,.8,uDawn)); vec3 mean=(A+B)*(vS.z<.5?.035:vS.z<1.5?.07:0.);
+      vec3 c=fieldLight(vP,normalize(vN),V,al,.12)+mix(mean,g,fine); gl_FragColor=vec4(farAir(c,vP),1.); }` }));
+  m.frustumCulled = false; m.matrixAutoUpdate = false; return m;
+}
+
 // towers, FOH, tents, string lights, ferris wheel
 export function structures(THREE, U, own, un, tier) {
   const group = new THREE.Group(), g = new Geo(), l = new Led(), R = rng(77), ST = [K.STEEL, 1, .1, 0], BK = [K.BLACK, 1, .3, 0], CL = (t, w = 0) => [K.WARM, t, R(), w];
@@ -96,10 +126,11 @@ export function structures(THREE, U, own, un, tier) {
   for (const x of [-38,38]) for (const z of [60,110]) { for (const [dx,dz] of [[-1.3,-1.3],[1.3,-1.3],[-1.3,1.3],[1.3,1.3]]) g.truss([x+dx,0,z+dz],[x+dx,13.4,z+dz],.36,.95,ST,.03); g.box([x,13.7,z],[1.7,.14,1.7],BK); g.box([x,1,z],[1.5,1,1.5],BK); g.box([x,6.5,z-1.4],[1.25,1.6,.03],BK);
     for (let i = 0; i < 9; i++) { const y = 13.2 - i*.44, zz = z + 1.9 - i*i*.012; g.box([x,y,zz],[.68,.20,.42],BK,0,.02*i,''); } // faces the back of the field
     l.line([[x-1.5,2.2,z-1.55],[x-1.5,13.4,z-1.55]],{type:2,w:.05,mix:0,seed:.2}); l.line([[x+1.5,2.2,z-1.55],[x+1.5,13.4,z-1.55]],{type:2,w:.05,mix:1,seed:.7}); l.line([[x-1.5,2.2,z+1.55],[x-1.5,13.4,z+1.55]],{type:2,w:.05,mix:1,seed:.4}); l.line([[x+1.5,2.2,z+1.55],[x+1.5,13.4,z+1.55]],{type:2,w:.05,mix:0,seed:.9}); l.line([[x-1.7,13.9,z-1.7],[x+1.7,13.9,z-1.7],[x+1.7,13.9,z+1.7],[x-1.7,13.9,z+1.7]],{type:0,w:.06,closed:true,mix:.5}); }
-  // FOH: two storeys, roof, consoles, glowing screens
-  { const z = 70; g.box([0,1.1,z],[5,1.1,4.6],BK); g.box([0,4.7,z],[5,.1,4.6],BK); g.box([0,7.5,z],[5.6,.12,5.2],BK,0,.04); for (const x of [-4.8,0,4.8]) for (const dz of [-4.4,4.4]) g.truss([x,2.2,z+dz],[x,7.4,z+dz],.3,.9,ST,.028);
-    g.box([0,2.75,z-3.6],[4,.5,.5],BK); g.box([0,5.25,z-3.6],[4,.45,.5],BK); for (let i = 0; i < 6; i++) { g.box([-3.3+i*1.3,3.55,z-3.2],[.42,.26,.03],CL(.2,.10+R()*.12),0,.25); g.box([-3.3+i*1.3,6.0,z-3.2],[.42,.26,.03],CL(.2,.08+R()*.1),0,.25); }
-    for (const y of [2.25,4.85,7.45]) l.line([[-5.1,y,z-4.7],[5.1,y,z-4.7],[5.1,y,z+4.7],[-5.1,y,z+4.7]],{type:0,w:.05,closed:true,mix:y > 5 ? 1 : 0,seed:.3}); }
+  // FOH: two storeys, consoles, glowing screens. The operator looks out between the front posts (no centre post) and the roof starts behind the desk, so the antlers and the sky stay in view
+  { const z = 70; g.box([0,1.1,z],[5,1.1,4.6],BK); g.box([0,4.7,z],[5,.1,4.6],BK); g.box([0,7.5,z+1.85],[5.6,.12,3.35],BK,0,.04); for (const x of [-4.8,4.8]) g.truss([x,7.25,z-4.4],[x,7.25,z-1.5],.3,.9,ST,.028); for (const x of [-4.8,0,4.8]) for (const dz of [-4.4,4.4]) if (x || dz > 0) g.truss([x,2.2,z+dz],[x,7.4,z+dz],.3,.9,ST,.028);
+    g.box([0,2.75,z-3.6],[4,.5,.5],BK); g.box([0,5.25,z-3.6],[4,.45,.5],BK); for (let i = 0; i < 6; i++) { g.box([-3.3+i*1.3,3.55,z-3.2],[.42,.26,.03],CL(.2,.10+R()*.12),0,.25); const x = -3.3+i*1.3, w = CL(.2,.08+R()*.1); g.box([x,6.0,z-3.2],[.42,.26,.03],BK,0,-.25); g.quad([x+.38,5.78,z-3.185],[x-.38,5.78,z-3.185],[x-.38,6.22,z-3.297],[x+.38,6.22,z-3.297],w); } // warm backs for the crowd, screens for the operator
+    for (const y of [2.25,4.85,7.45]) { const f = y > 5 ? z-1.6 : z-4.7; l.line([[-5.1,y,f],[5.1,y,f],[5.1,y,z+4.7],[-5.1,y,z+4.7]],{type:0,w:.05,closed:true,mix:y > 5 ? 1 : 0,seed:.3}); }
+    group.add(fohDesk(THREE, un, 5.7, z)); }
   // food court at the back: peaked tents, warm counters, bulbs between masts
   const tent = (x, z, w, d, h, warm) => { const e = 2.7, c = [[-w,e,-d],[w,e,-d],[w,e,d],[-w,e,d]].map(q => [x+q[0],q[1],z+q[2]]), top = [x,h,z]; for (let i = 0; i < 4; i++) { const a = c[i], b = c[(i+1)%4], m = V.mix(a, b, .5); g.triO(a, b, top, CL(.9, warm*.10), [m[0]-x,.4,m[2]-z]); g.quad(a, b, [b[0],b[1]-.45,b[2]], [a[0],a[1]-.45,a[2]], CL(1, warm*.28)); g.rod([a[0],0,a[2]], a, .05, ST); } g.box([x,.55,z-d+.4],[w*.92,.55,.3],CL(.35,.03)); g.box([x,1.65,z+d*.6],[w*.95,1.1,.04],CL(.5,warm*.55)); l.line([c[0],c[1]],{type:6,w:.06,s0:R()*9}); l.line([c[1],c[2],c[3],c[0]],{type:6,w:.05,s0:R()*9,gain:.8}); };
   for (let i = 0; i < 12; i++) { const x = -66 + i*9.4; if (x > 26 && x < 64) continue; const mv = { 6:[-14.6,175.5], 7:[14.4,175.5], 8:[22.8,169.5] }[i]; /* |x| < 9 stays open from the gate to the field */ tent(mv ? mv[0] : x, mv ? mv[1] : 157 + (i%3)*4.5, 3.6, 3, 5.2 + (i%2)*.9, .8 + R()*.5); } for (let i = 0; i < 4; i++) { tent(-80, 62 + i*17, 3, 3.6, 5, .7 + R()*.4); tent(80, 62 + i*17, 3, 3.6, 5, .7 + R()*.4); }

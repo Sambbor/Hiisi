@@ -71,7 +71,7 @@ export function createCrowdFx(THREE,ctx,anchors,com,fw,air,beams){
         if(emit){ puff(X,Y+.15,Z,(rnd()-.5)*.9+.5,1.5+rnd()*.8,(rnd()-.5)*.9+.5,0,low?3.4:5.2,.3,1.9+rnd()*1.2,.26+.2*pit.k,1,.05,.03,1); const m=low?2:5; for(let q=0;q<m;q++) fw.star(X,Y,Z,(rnd()-.5)*2.4,1+rnd()*2,(rnd()-.5)*2.4,t+rnd()*.2,.35+.4*rnd(),.07,.012,1,.45,.22,3,1.2,8); } }
       setD(NE,pit.x,.06,pit.z,0,2,pit.r*1.9,0,.34*on*fl,red.r,red.g,red.b); any=true; if(pit.t<=0){ dB.array[NE*4+3]=0; dB.needsUpdate=true; beams.setFlare(beams.extraBase,0,0,0,0,0,0,0,0); beams.setFlare(beams.extraBase+1,0,0,0,0,0,0,0,0); } }
     // followspot: tower on the player's side -> dancer, lags a little like a human operator
-    const want=S.ring>.5&&S.view!=='dj'?1-(S.blackout||0)*.92:0; spot+=(want-spot)*(1-Math.exp(-dt*(want>spot?3:5))); if(spot<.02&&want<.5){ sx=S.player.x; sz=S.player.z; }
+    const want=S.ring>.5&&S.view!=='foh'?1-(S.blackout||0)*.92:0; spot+=(want-spot)*(1-Math.exp(-dt*(want>spot?3:5))); if(spot<.02&&want<.5){ sx=S.player.x; sz=S.player.z; }
     const q=1-Math.exp(-dt*5); sx+=(S.player.x-sx)*q; sz+=(S.player.z-sz)*q; if(Math.abs(sx)>5) sp.side=sx<0?-1:1; sp.x=sx;sp.z=sz;sp.lv=spot;
     if(spot>.01){ setD(NE+1,sx,.055,sz,0,1,2.1,0,.15*spot,1,.86,.66); any=true; } else if(dB.array[(NE+1)*4+3]>0){ dB.array[(NE+1)*4+3]=0; dB.needsUpdate=true; }
     puffs.visible=t<last&&(ctx.load|0)<2; decals.visible=any; }

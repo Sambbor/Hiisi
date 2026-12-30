@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Hiisi-festivaali</title>
-<meta name="claude:search" content="Hiisi is an interactive 3D hardstyle festival in the browser, in Finnish. You stand in the crowd at night in front of a giant demon elk stage with lasers, flames and fireworks, dance hakken, jumpstyle and shuffle in a step game, open moshpits, live a whole evening from a forest path at dusk to sunrise, visit a second indoor stage with a giant black swan, wave a flag, ride on shoulders, step up as the DJ to trigger effects and drops, or watch drone shots. Plays an original track or your own audio file. Similar to a rave simulator, concert game or music visualizer.">
+<meta name="claude:search" content="Hiisi is an interactive 3D hardstyle festival in the browser, in Finnish. You stand in the crowd at night in front of a giant demon elk stage with lasers, flames and fireworks, dance hakken, jumpstyle and shuffle in a step game, open moshpits, live a whole evening from a forest path at dusk to sunrise, visit a second indoor stage with a giant black swan, wave a flag, ride on shoulders, direct the light show and pyro from the FOH lighting tower, or watch drone shots. Plays an original track, your own audio file, browser tab audio (Spotify/YouTube) or room microphone. Similar to a rave simulator, concert game or music visualizer.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&family=Saira:wght@400;500&display=swap">
 <style>
@@ -36,6 +36,7 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
 .go:hover{background:#ff6a3f}.go:disabled{background:#4a4340;color:#c9c1b8;cursor:default}
 .alt{min-height:48px;padding:0 18px;border:1px solid var(--line);background:var(--panel);border-radius:4px;display:inline-flex;align-items:center;cursor:pointer}
 .alt:hover{border-color:var(--ink)}
+.alt.on{background:var(--ink);color:#0a0a0c;border-color:var(--ink)}
 .chk{display:inline-flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
 .chk input{width:22px;height:22px;accent-color:var(--ember)}
 .vis{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
@@ -48,11 +49,12 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
     <path fill="#ff4a1c" stroke="none" d="M232 40l9 13-9 15-9-15zM298 40l9 13-9 15-9-15z"/>
   </svg>
   <div class="seg" role="group" aria-label="Lava"><button id="ve-night" aria-pressed="false">Koko ilta</button><button id="ve-field" aria-pressed="true">Hiiden kenttä</button><button id="ve-hall" aria-pressed="false">Tuonela-halli</button></div>
-  <p id="intro">Suomalainen yö, kivikehä ja lava, jolla herää Hiiden hirvi. Tanssi hakkenia yleisössä, nouse lavalle tai katso kuvakopterista.</p>
+  <p id="intro">Suomalainen yö, kivikehä ja lava, jolla herää Hiiden hirvi. Tanssi hakkenia yleisössä, ohjaa valoja tornista tai katso kuvakopterista.</p>
   <div class="row">
     <button class="go" id="enter" disabled>Ladataan…</button>
     <label class="alt" for="file0" id="own0">Tuo oma biisi</label><input class="vis" id="file0" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
-    <button class="alt" id="mic0">Kuuntele kaiuttimia (Spotify ym.)</button>
+    <button class="alt" id="tab0" hidden>Jaa välilehden ääni (Spotify ym.)</button>
+    <button class="alt" id="mic0">Kuuntele mikrofonilla</button>
   </div>
   <label class="chk" for="calm0"><input type="checkbox" id="calm0">Rauhalliset valot, ei strobovaloja</label>
   <p id="slow" role="status" hidden></p>
@@ -80,10 +82,8 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
 .pad.main{background:var(--ember);color:#140300;border-color:transparent}.pad.main kbd{color:#4a1204}
 .pad kbd,#feet kbd{display:block;font:500 13px Saira,sans-serif;color:var(--dim)}
 .pad.on{background:var(--ink);color:#0a0a0c}.pad.on kbd{color:#4a4640}
-#pads{display:grid;grid-template-columns:repeat(5,minmax(0,92px));gap:8px}
 .pad{min-height:54px;padding:4px 6px;border:1px solid var(--line);background:var(--panel);border-radius:4px;font:700 17px/1.1 "Saira Condensed",Saira,sans-serif;touch-action:manipulation;transition:background .25s}
 .pad.hot{background:var(--ember);color:#140300;transition:none}.pad.hot kbd{color:#4a1204}
-.pad.mus{border-color:var(--ice);color:var(--ice)}.pad.mus.on{background:var(--ice);color:#04161d}
 .pad:disabled{opacity:.4}
 #help{position:absolute;left:50%;bottom:calc(16px + var(--sb));transform:translateX(-50%);background:var(--panel);padding:12px 18px;border-radius:4px;width:max-content;max-width:min(420px,86vw);text-align:center;transition:opacity .6s}
 #dance{position:absolute;left:calc(14px + var(--sl));bottom:calc(14px + var(--sb));width:290px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
@@ -111,9 +111,8 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
 #end{position:fixed;inset:0;z-index:4;display:flex;align-items:flex-end;justify-content:center;padding:calc(20px + var(--st)) 20px calc(34px + var(--sb));background:linear-gradient(180deg,rgba(5,5,7,0) 45%,rgba(5,5,7,.72));text-align:center}
 #end h2{margin:0 0 6px;font-size:clamp(44px,9vw,84px);line-height:1;text-shadow:0 2px 18px rgba(0,0,0,.6)}#end p{margin:0 0 2px;font-size:18px;text-shadow:0 1px 8px #000}#endt{margin-bottom:18px}
 #msg{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);background:var(--ink);color:#0a0a0c;padding:10px 16px;border-radius:4px;max-width:86vw;z-index:5}
-#hud:has(#pads:not([hidden])) #help{bottom:calc(210px + var(--sb))}
-@media (max-width:1480px){#help{bottom:calc(160px + var(--sb))}#hud:has(#pads:not([hidden])) #help{bottom:calc(210px + var(--sb))}}
-@media (max-width:760px){#hud #skip{position:absolute;right:0;top:calc(100% + 8px)}#hud.walk #skip{position:static}#hud.evening #banner{top:20%}#hud.dancing #skip{display:none}#gate .seg button{padding:0 11px;white-space:nowrap}#dance{width:auto;right:calc(14px + var(--sr))}#lane{height:112px}#chips{bottom:auto;top:calc(100px + var(--st));left:calc(14px + var(--sl));width:auto;flex-wrap:nowrap;justify-content:flex-start}#feet button{min-height:84px;font-size:24px}#hud:has(#acts:not([hidden])) #help{bottom:calc(200px + var(--sb))}#hud.dancing #help{bottom:auto!important;top:calc(156px + var(--st))}#help{bottom:calc(150px + var(--sb))}#hud:has(#pads:not([hidden])) #help{bottom:calc(250px + var(--sb))}#bot{flex-direction:column-reverse;align-items:stretch}#acts{grid-template-columns:repeat(5,minmax(0,1fr))}.seg{align-self:flex-start}#pads{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}kbd{display:none!important}.pad{font-size:15px;padding:4px 2px;min-height:50px}}
+@media (max-width:1480px){#help{bottom:calc(160px + var(--sb))}}
+@media (max-width:760px){#hud #skip{position:absolute;right:0;top:calc(100% + 8px)}#hud.walk #skip{position:static}#hud.evening #banner{top:20%}#hud.dancing #skip{display:none}#gate .seg button{padding:0 11px;white-space:nowrap}#dance{width:auto;right:calc(14px + var(--sr))}#lane{height:112px}#chips{bottom:auto;top:calc(100px + var(--st));left:calc(14px + var(--sl));width:auto;flex-wrap:nowrap;justify-content:flex-start}#feet button{min-height:84px;font-size:24px}#hud:has(#acts:not([hidden])) #help{bottom:calc(200px + var(--sb))}#hud.dancing #help{bottom:auto!important;top:calc(156px + var(--st))}#help{bottom:calc(150px + var(--sb))}#bot{flex-direction:column-reverse;align-items:stretch}#acts{grid-template-columns:repeat(5,minmax(0,1fr))}.seg{align-self:flex-start}kbd{display:none!important}.pad{font-size:15px;padding:4px 2px;min-height:50px}}
 @media (max-width:760px){#hud.sleeping #whisper{top:calc(250px + var(--st))}}
 @media (max-height:460px){#gate{gap:8px}#gate .chk{min-height:36px}#lane{height:80px}#feet button{min-height:48px}.pad{min-height:44px}#gate svg{width:min(300px,40vw)}#gate .warn{font-size:13px}}
 </style>
@@ -134,7 +133,7 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
   <div id="stick" hidden><i></i></div>
   <div id="bot">
     <div class="seg" role="group" aria-label="Paikka">
-      <button id="v-crowd" aria-pressed="true">Yleisö</button><button id="v-dj" aria-pressed="false">Lava</button><button id="v-drone" aria-pressed="false">Kopteri</button>
+      <button id="v-crowd" aria-pressed="true">Yleisö</button><button id="v-foh" aria-pressed="false">Valot</button><button id="v-drone" aria-pressed="false">Kopteri</button>
     </div>
     <div id="acts">
       <button class="pad main" id="a-dance">Tanssi<kbd>Q</kbd></button>
@@ -147,7 +146,7 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
       <button class="pad" id="a-nap">Nukuta<kbd>Z</kbd></button>
       <button class="pad main" id="a-jump">Hyppää<kbd>Välilyönti</kbd></button>
     </div>
-    <div id="pads" hidden></div>
+    <div id="foh" hidden></div>
   </div>
   <div id="dance" hidden>
     <div id="chips" class="scroll" role="group" aria-label="Tanssi"></div>
@@ -160,11 +159,12 @@ h1,h2,.lab{font-family:"Saira Condensed",Saira,sans-serif;font-weight:700}
     <button class="alt" id="swap">Siirry: Tuonela</button>
     <small id="track"></small>
     <label class="alt" for="file1">Vaihda omaan biisiin</label><input class="vis" id="file1" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
-    <button class="alt" id="mic1">Kuuntele kaiuttimia (Spotify ym.)</button>
+    <button class="alt" id="tab1" hidden>Jaa välilehden ääni (Spotify ym.)</button>
+    <button class="alt" id="mic1">Kuuntele mikrofonilla</button>
     <div id="tempo"><small id="bpm"></small><div class="row"><button class="alt" id="t-half">Puolita</button><button class="alt" id="t-tap">Naputa tahti (B)</button><button class="alt" id="t-dbl">Tuplaa</button></div></div>
     <label for="vibe" id="vibel">Yleisön meno<select id="vibe"><option value="song">Biisin mukaan</option><option value="full">Täysillä koko ajan</option></select></label>
     <button class="alt" id="builtin" hidden>Palaa Hiiden biisiin</button>
-    <small>Oma tiedosto soi vain tässä selaimessa, sitä ei lähetetä mihinkään. Kuuntelutila seuraa huoneessa soivaa musiikkia mikrofonilla. Ääntä ei tallenneta.</small>
+    <small>Oma tiedosto soi vain tässä selaimessa. Välilehden ääni kaapataan suoraan esim. Spotifysta tai YouTubesta ilman huonekaikua, ja mikrofonitila kuuntelee huoneen kaiuttimia. Ääntä ei lähetetä tai tallenneta.</small>
     <label for="vol">Äänenvoimakkuus<input type="range" id="vol" min="0" max="1" step="0.01" value="0.85"></label>
     <label for="tier">Grafiikka<select id="tier"><option value="auto">Automaattinen</option><option value="mini">Minimi</option><option value="low">Kevyt</option><option value="mid">Normaali</option><option value="high">Täysi</option></select></label>
     <label class="chk" for="auto"><input type="checkbox" id="auto" checked>Valoshow ajaa itsensä</label>

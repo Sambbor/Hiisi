@@ -24,7 +24,7 @@ export function createFx(THREE,ctx,anchors){
   let tips=(anchors.antlerTips||[]).slice().sort(byX); if(tips.length>12){ const n=tips.length; tips=Array.from({length:12},(_,i)=>tips[Math.round(i*(n-1)/11)]); } if(tips.length<4) tips=launch.map(p=>new THREE.Vector3(p.x,p.y+24,p.z));
   const maxX=Math.max(...F.map(p=>Math.abs(p.x)));
   const lifeline=(set,delay)=>set==='deck'?deckF:set==='top'?topF:allF;
-  let ph=0, lastBeat=null, seq=0; const cA=[1,.3,.05], cB=[.2,.6,1], back={x:0,y:3,z:0};
+  let ph=0, lastBeat=null, seq=0; const cA=[1,.3,.05], cB=[.2,.6,1];
   // player overlay timers (seconds left)
   const P={ laser:0, strobe:0, black:0, white:0, blind:0, bands:0, phones:0, n:0 }; const saveB={...BEAM0}, saveL={...LASER0};
   const out={ fire:0, fireX:0, flash:new THREE.Color(0,0,0), strobe:0, bands:0, phones:0, black:0, blinder:0 };
@@ -44,8 +44,8 @@ export function createFx(THREE,ctx,anchors){
     emit('flames',Math.min(1,h/16)); }
   function co2(mode='all',h=12,dur=.5,step=.06,delay=0,hero=false){ const n=jetsX.length; for(let i=0;i<n;i++){ if(!hero&&Math.abs(jetsX[i].x)<5) continue; const c=Math.abs(i-(n-1)/2); if(mode==='odd'&&!(i&1)||mode==='even'&&(i&1)) continue; const d=mode==='lr'?i*step:mode==='rl'?(n-1-i)*step:mode==='out'?c*step:0; jets.jet(1,jetsX[i],h*1.35,dur,delay+d,Math.abs(jetsX[i].x)<5?Math.sign(jetsX[i].x)*.34:mode==='cross'?(i&1?.4:-.4):jetsX[i].x/maxX*.16,1,.2); crowd.linger(jetsX[i].x,delay+d+dur*.7,true); } emit('co2',1); }
   const pal=()=>{ const m=(c,o)=>{ const k=1/Math.max(.05,c.r,c.g,c.b); o[0]=c.r*k;o[1]=c.g*k;o[2]=c.b*k; }; m(S.colA,cA); m(S.colB,cB); };
-  // u -1..1 across; dj sees shells beyond the crowd
-  function spot(u){ if(S.view==='dj'){ back.x=u*95; back.y=2; back.z=120+20*Math.abs(u); return back; } return launch[clamp(Math.round((u*.5+.5)*(launch.length-1)),0,launch.length-1)]; }
+  // u -1..1 across the launch line behind the stage
+  function spot(u){ return launch[clamp(Math.round((u*.5+.5)*(launch.length-1)),0,launch.length-1)]; }
   function firework(kind,u=0,h=80,delay=0,s=1,fly=1.25,swap=false){ pal(); const p=spot(u); fw.shell(kind,p.x,p.y,p.z,h,delay,swap?cB:cA,(fw.rnd()<.4)?fw.G:swap?cA:cB,s,fly); emit('firework',s); }
   function salvo(kind,n,h,step,s,fly,delay=0){ for(let i=0;i<n;i++){ const u=n>1?i/(n-1)*2-1:0; firework(kind,u*.92,h+10*(1-u*u)+((i*7)%3)*3,delay+i*step,s,fly,!!(i&1)); } }
   function mines(mode='all',s=1,step=.05,delay=0){ pal(); const L=tips; for(let i=0;i<L.length;i++){ const c=Math.abs(i-(L.length-1)/2); fw.mine(L[i].x,L[i].y,L[i].z,delay+(mode==='lr'?i:mode==='rl'?L.length-1-i:mode==='out'?c:0)*step,i&1?cB:cA,fw.G,s); } emit('mines',s); }
@@ -83,15 +83,16 @@ export function createFx(THREE,ctx,anchors){
     let ob=null, ol=null; 
     if(P.black>0&&P.white!==0&&P.white>P.black-.01&&P.white>1.05){ master*=.0; } else if(P.black>0) master*=.05;
     else if(P.white>0){ ob=Object.assign(saveB,R); ob.aim='fan'; ob.dim='all'; ob.int=1.5; ob.white=.85; ob.g0=ob.gm=ob.gt=1; master=Math.max(master,.9); }
+    const ob0=ob; // the blinder pad may use the heads even when the desk has killed them, the laser pad may not
     if(P.laser>0&&P.black<=0){ ol=Object.assign(saveL,L); const q=PL[(Math.floor((4.5-P.laser)/1.13)+P.n)&3]; ol.pat=q; ol.int=1.5; ol.gate=q==='burst'?'q':''; ol.col='line'; ol.width=1.25; ob=ob||Object.assign(saveB,R); ob.int*=.35; master=Math.max(master,.9); }
     // strobe: ~10 Hz square, slow swell in calm mode
     let st=0; if(P.strobe>0) st=S.calm?0:(Math.floor(com.uT.value*18)&1?1:0); out.swell=P.strobe>0&&S.calm?1:0;
     com.blinder=Math.max(bl,st*.75,out.swell*.35);
     if(ob) rig.beam=ob; if(ol) rig.laser=ol; const b2=b;
     crowd.update(dt,Math.min(1.2,rig.laser.int+rig.sheet.int)*(rig.laserMaster??master),out.fireX); rig.spot=crowd.spot; if(ol) rig.laserMaster=master;
-    lasers.update(dt,rig,b2,ph,master); beams.update(dt,rig,b2,ph,master); rig.beam=R; rig.laser=L;
+    lasers.update(dt,rig,b2,ph,master); beams.update(dt,rig,b2,ph,rig.beamsOff&&!ob0?0:master); rig.beam=R; rig.laser=L;
     out.fire=jets.update(); out.fireX=jets.st.x; for(let i=0;i<jets.NG;i++){ const j=i*4,G=jets.glow,v=Math.min(1.3,G[j+3]); beams.setFlare(beams.extraBase+2+i,G[j],G[j+1],G[j+2],v<.03?0:9+5*v,.31*v,.092*v,.013*v,-1); } S.fireX=out.fireX;
-    fw.update(out.flash); air.update(); em+=(rig.embers-em)*(1-Math.exp(-dt)); air.uAmt.value=Math.min(1,em+out.fire*.8); air.uHz.value=rig.haze*(.25+.75*Math.min(1,rig.master));
+    fw.update(out.flash); air.update(); em+=(rig.embers-em)*(1-Math.exp(-dt)); air.uAmt.value=Math.min(1,em+out.fire*.8); air.uHz.value=rig.haze*(.25+.75*Math.min(1,rig.level??rig.master));
     out.strobe=st; out.blinder=bl; out.bands=P.bands>0?Math.min(1,P.bands/1.5):0; out.phones=P.phones>0?Math.min(1,P.phones/2,(9-P.phones)/.8+.1):0; out.black=P.black>0?1:0; }
   return fx;
 }

@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>audio test</title>
 <style>body{font:14px monospace;background:#111;color:#ddd;padding:16px}button{margin:3px;padding:8px}#k{width:60px;height:60px;background:#f40;opacity:0}</style>
-<div><button id="go">Käynnistä</button><span id="b"></span></div><div id="x"></div><button id="mic">Kuuntele mikrofonia</button><button id="micoff">Lopeta kuuntelu</button><input type="file" id="f" accept="audio/*"><div id="k"></div><pre id="o"></pre>
+<div><button id="go">Käynnistä</button><span id="b"></span></div><div id="x"></div><button id="tab">Jaa välilehden ääni</button><button id="mic">Kuuntele mikrofonia</button><button id="micoff">Lopeta kuuntelu</button><input type="file" id="f" accept="audio/*"><div id="k"></div><pre id="o"></pre>
 <script type="module">
 import {createAudio,analyse} from '../site/js/audio.js';
 const $=i=>document.getElementById(i); let log='';
@@ -9,11 +9,12 @@ audio.ready.then(()=>document.title='ready',e=>{document.title='fail';log=e.mess
 $('go').onclick=()=>{audio.unlock();audio.start('intro');};
 for(const s of ['intro','break','build','drop','raw','drop2']){const b=document.createElement('button');b.textContent=s;b.onclick=e=>audio.queue(s,{now:e.shiftKey});$('b').append(b);}
 for(const s of ['cheer','hey','flame','co2','firework','confetti','horn']){const b=document.createElement('button');b.textContent=s;b.onclick=()=>audio.sfx(s);$('x').append(b);}
-for(const s of ['crowd','dj','drone']){const b=document.createElement('button');b.textContent=s;b.onclick=()=>audio.setPlace(s);$('x').append(b);}
+for(const s of ['crowd','foh','dj','drone']){const b=document.createElement('button');b.textContent=s;b.onclick=()=>audio.setPlace(s);$('x').append(b);}
 $('f').onchange=async e=>{try{audio.unlock();console.log(JSON.stringify(await audio.loadCustom(e.target.files[0])));}catch(x){log=x.message;}};
+$('tab').onclick=async()=>{try{audio.unlock();await audio.listenTab({onLevel:(v,l)=>{log=`välilehti ${'#'.repeat(v*30)} ${l?'LUKITTU':'...'}`;}});}catch(x){log=x.message;}};
 $('mic').onclick=async()=>{try{audio.unlock();await audio.listen({onLevel:(v,l)=>{log=`taso ${'#'.repeat(v*30)} ${l?'LUKITTU':'...'}`;}});}catch(x){log=x.message;}};$('micoff').onclick=()=>audio.stopListening();
 window.trace=null; let mood=.4;
 (function loop(){requestAnimationFrame(loop);const s=audio.state();audio.crowd({energy:s.energy,mood});$('k').style.opacity=s.kick;
  if(window.trace)window.trace.push([performance.now()/1000,audio.context.currentTime,s.beat,s.section,s.sectionBeat,s.kickNow?1:0,s.kick,s.energy]);
- $('o').textContent=`${log}\n${audio.trackName}\n${s.section} ${s.sectionBeat.toFixed(2)}/${s.sectionLen} beat ${s.beat.toFixed(2)} bpm ${s.bpm} energy ${s.energy.toFixed(2)} queued ${audio.queued}\n${audio.position.toFixed(1)}/${audio.duration.toFixed(1)}`;})();
+ $('o').textContent=`${log}\n${audio.trackName} (liveSource=${audio.liveSource}, canListenTab=${audio.canListenTab})\n${s.section} ${s.sectionBeat.toFixed(2)}/${s.sectionLen} beat ${s.beat.toFixed(2)} bpm ${s.bpm} energy ${s.energy.toFixed(2)} queued ${audio.queued}\n${audio.position.toFixed(1)}/${audio.duration.toFixed(1)}`;})();
 </script>

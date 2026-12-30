@@ -47,27 +47,39 @@ const LOOK={
 const DROPS=[['inferno','royal','poison','liquid'],['curtain','aurora','storm','royal'],['inferno','liquid','aurora','storm']], RAWS=[['butcher','saw','guillotine'],['guillotine','butcher','saw']],
   FINAL=[['ragnarok','royal','aurora','crown'],['ragnarok','poison','storm','crown']], BREAKS=[['still','cathedral','northern','hope'],['still','northern','cathedral','hope']];
 
+// --- what the lighting director can pick at the FOH desk (names for the UI, a/b = preview colours made from the real palette)
+const hex=c=>'#'+c.map(v=>Math.round(255*Math.pow(sat(v),1/2.2)).toString(16).padStart(2,'0')).join('');
+export const PALETTES=[['fireice','Tuli'],['aurora','Revontuli'],['bloodice','Veri'],['gold','Kulta'],['toxic','Myrkky'],['bluegold','Sini'],['magcyan','Neon'],['redwhite','Puna'],['crown','Kruunu'],['white','Valko']].map(([id,name])=>({ id, name, a:hex(PAL[id][0]), b:hex(PAL[id][1]) }));
+// the first six are the most different from each other, a compact desk can show only those
+export const LJ_LOOKS=[['inferno','Inferno'],['cathedral','Katedraali'],['poison','Tunneli'],['storm','Myrsky'],['butcher','Raaka'],['crown','Kruunu'],['aurora','Aalto'],['royal','Tähti'],['liquid','Neste'],['ragnarok','Ragnarök']].map(([id,name])=>({ id, name }));
+
 export function createShow(THREE,ctx,fx){
   const { S,Q }=ctx, R=fx.rig, tA=new THREE.Color(), tB=new THREE.Color();
   let sec='', lastSec='', lastB=0, lastQ=-1, look='', half=false, snap=true, bps=2.5, pb=null, flashK=0, pre=0, hands=0, phones=0, bands=0, nF=0, wasAwake=false;
   const count={ intro:0,break:0,build:0,drop:0,raw:0,drop2:0,gate:0 };
   const kinds=['peony','chrys','cross','ring'], lite=Q.tier==='low';
-  const show={ auto:true, look:'', update };
+  // desk state: null / true / 1 = the automatic show as it is
+  let palLock=null, lookLock=null, lockHalf=false, dimV=1;
+  const show={ auto:true, look:'', update, beamsOn:true, lasersOn:true, autoPyro:true, dimmer:1,
+    setPalette(id){ palLock=PALETTES.some(p=>p.id===id)?id:null; snap=true; return palLock; },
+    setLook(id){ lookLock=LJ_LOOKS.some(l=>l.id===id)?id:null; look=''; snap=true; return lookLock; }, // look='' makes the next update load the rig again
+    get paletteId(){ return palLock; }, get lookId(){ return lookLock; } };
 
-  function setLook(name,v){ if(name===look&&v===half) return; const L=LOOK[name]; if(name!==look&&sec!=='break'&&sec!=='gate'&&sec!=='intro') snap=true; look=name; half=v; show.look=name+(v?'+':'');
+  function useLook(name,v){ if(lookLock){ name=lookLock; v=lockHalf; } if(name===look&&v===half) return; const L=LOOK[name]; if(name!==look&&sec!=='break'&&sec!=='gate'&&sec!=='intro') snap=true; look=name; half=v; show.look=name+(v?'+':'');
     Object.assign(R.beam,BEAM0,L.b); Object.assign(R.laser,LASER0,L.l); Object.assign(R.sheet,SHEET0,L.s);
     if(v&&L.v){ if(L.v.b)Object.assign(R.beam,L.v.b); if(L.v.l)Object.assign(R.laser,L.v.l); if(L.v.s)Object.assign(R.sheet,L.v.s); }
     R.speed=L.sp||1; R.haze=L.hz??1; R.embers=L.em??.5; }
   // phrase = 16 beats, second 8 beats use the variation; short sections use shorter phrases
-  function phrase(list,ib,len){ const n=len>=32?16:Math.max(4,len>>1), i=Math.floor(ib/n); setLook(list[i%list.length],(ib%n)>=n/2); }
+  function phrase(list,ib,len){ const n=len>=32?16:Math.max(4,len>>1), i=Math.floor(ib/n); useLook(list[i%list.length],(ib%n)>=n/2); }
   // After the opening hit of a drop one element leads at a time, 8 beats each: [beams, lasers, sheets]
   const ACTS=[[.50,.10,0],[.22,1.15,1],[1.1,.08,.25],[.55,.55,.4]]; const foc=[1,1,1];
-  function focus(ib,b,len,dt){ let full=ib<4?1:0; if(sec==='drop2') full=Math.max(full,smooth(.42,.56,b/len)); if(S.awake>.5) full=Math.max(full,.6); const drop=sec==='drop'||sec==='drop2', A=drop&&show.auto?ACTS[(ib>>3)&3]:null, q=drop||sec==='raw'?(S.roar||0):0;
+  function focus(ib,b,len,dt){ let full=ib<4?1:0; if(sec==='drop2') full=Math.max(full,smooth(.42,.56,b/len)); if(S.awake>.5) full=Math.max(full,.6); const drop=sec==='drop'||sec==='drop2', A=drop&&show.auto&&!lookLock?ACTS[(ib>>3)&3]:null, q=drop||sec==='raw'?(S.roar||0):0;
     for(let i=0;i<3;i++){ const t=(A?lerp(A[i],1,full):1)*(1-q*(i?.85:.55)*(ib<2?.35:1)); foc[i]+=(t-foc[i])*(ib<1?1:1-Math.exp(-dt*(t>foc[i]?9:5))); } }
   const kind=()=>kinds[nF++%kinds.length];
 
   function onBeat(ib,len,n){ const left=len-ib, p32=ib%32, wk=S.awake>.5;
     if(!show.auto) return;
+    if(!show.autoPyro){ if(ib===0&&(sec==='drop'||sec==='drop2')) explode(sec==='drop2'); else if(ib===0&&sec==='raw'){ flashK=1; fx.blinder(.9); } return; } // lights keep their accents
     switch(sec){
       case 'intro': if(ib===len>>1) fx.flames('out','deck',9,.3,.12); if(left===8) fx.flames('lr','deck',10,.3,.1); if(left===2) fx.co2('all',9,.5); break;
       case 'break': if(ib>0&&ib===Math.floor(len*.75)) fx.firework('willow',-.45,86,0,1,1.4),fx.firework('willow',.45,92,.45,1,1.5); break;
@@ -101,7 +113,7 @@ export function createShow(THREE,ctx,fx){
     // Hiisi awake: gold rain
     if(wk&&sec!=='break'&&sec!=='build'){ if(ib%2===0) fx.flames((ib>>1)&1?'odd':'even','deck',12+4*(ib%4===0),.22); if(ib%8===4) fx.salvo(ib%16===4?'willow':kind(),3,84,.15,1,1.1); if(ib%32===16) fx.confetti(.35); if(ib%16===12) fx.mines('out',1.1,.05); }
   }
-  function explode(big){ snap=true; flashK=1; fx.blinder(1.35); fx.flames('all','all',15,.55,0,0,true); fx.co2('all',15,.38,0,0,true); fx.mines('all',big?1.35:1.1); if(big) fx.comets(54);
+  function explode(big){ snap=true; flashK=1; fx.blinder(1.35); if(!show.autoPyro){ pre=0; return; } fx.flames('all','all',15,.55,0,0,true); fx.co2('all',15,.38,0,0,true); fx.mines('all',big?1.35:1.1); if(big) fx.comets(54);
     const fly=pre?-1:0; if(fly===0) fx.salvo(big?'chrys':'peony',big?5:4,82,.05,1.05,0,.05); fx.salvo('willow',big?4:3,88,.2,1,1.1,.35); if(big) fx.confetti(.6); pre=0; }
 
   function start(b){ snap=true; look=''; pb=null; const n=count[sec]=(count[sec]||0)+1; if((sec==='break')&&lastSec.startsWith('drop')) flashK=.5; if(sec!=='drop'&&sec!=='drop2') pre=0; return n; }
@@ -111,46 +123,49 @@ export function createShow(THREE,ctx,fx){
     if(S.section!==sec||S.sectionBeat<lastB-2){ lastSec=sec; sec=S.section; lastQ=S.sectionBeat<1.5?-1:Math.floor(S.sectionBeat); start(b); }
     if(S.sectionBeat>lastB&&dt>.002&&sec!=='gate') bps=lerp(bps,Math.min(4,Math.max(1.5,(S.sectionBeat-lastB)/dt)),.03); lastB=S.sectionBeat;
     const n=(count[sec]||1)-1, ib=Math.floor(S.sectionBeat), ip=Math.max(0,ib);
-    let master=1, white=0, dark=0, st=0, hT=.3, pT=0, bT=.2, palK=null, pd=1, eyesOnly=false;
+    let master=1, white=0, dark=0, st=0, hT=.3, pT=0, bT=.2, palK=null, pd=1, eyesOnly=false; lockHalf=(ip%16)>=8;
     const wk=S.awake>.5; if(wk&&!wasAwake){ explode(true); } wasAwake=wk;
 
     if(!show.auto){ // base look only: quiet beams breathing with the track, player owns the rest
-      setLook(sec==='break'||sec==='build'?'cathedral':sec==='gate'?'idle':'procession',false); R.beam.eyes=0; hT=.55; bT=.3;
+      useLook(sec==='break'||sec==='build'?'cathedral':sec==='gate'?'idle':'procession',false); R.beam.eyes=0; hT=.55; bT=.3;
     } else switch(sec){
-      case 'gate': setLook('idle',false); hT=.12; bT=.05; break;
-      case 'intro': setLook(ib<len*.25?'omen':ib<len*.62?'ritual':'procession',false); hT=lerp(.2,.6,b/len); bT=.25; master=smooth(-1,4,b); break;
-      case 'break': { const L=BREAKS[n%BREAKS.length], u=b/len; setLook(L[u<.14?0:u<.42?1:u<.72?2:3],false); master=lerp(.55,1,smooth(0,8,b)); hT=.35+.3*u; pT=smooth(2,10,b)*(1-.35*smooth(.8,1,u)); bT=.35*(1-pT*.4); pd=lerp(.32,.8,smooth(.1,.95,u)); break; }
-      case 'build': { const u=sat(b/len), end=smooth(.0,1,u); setLook('climb',false); const r=u<.35?1:u<.62?2:4;
-        R.beam.aim=u<.3?'cross':u<.6?'waveX':'up'; R.beam.dim=u<.35?'groups2':u<.62?'alt':'roll'; R.beam.roll=u<.82?2:4; R.beam.rate=2+4*u; R.beam.int=.65+.6*u; R.laser.p=u; R.laser.int=.24+.86*u; R.laser.gate=u>.62?(u>.82?'q':'half'):''; R.speed=1+u;
+      case 'gate': useLook('idle',false); hT=.12; bT=.05; break;
+      case 'intro': useLook(ib<len*.25?'omen':ib<len*.62?'ritual':'procession',false); hT=lerp(.2,.6,b/len); bT=.25; master=smooth(-1,4,b); break;
+      case 'break': { const L=BREAKS[n%BREAKS.length], u=b/len; useLook(L[u<.14?0:u<.42?1:u<.72?2:3],false); master=lerp(.55,1,smooth(0,8,b)); hT=.35+.3*u; pT=smooth(2,10,b)*(1-.35*smooth(.8,1,u)); bT=.35*(1-pT*.4); pd=lerp(.32,.8,smooth(.1,.95,u)); break; }
+      case 'build': { const u=sat(b/len), end=smooth(.0,1,u); useLook('climb',false); const r=u<.35?1:u<.62?2:4;
+        if(!lookLock){ R.beam.aim=u<.3?'cross':u<.6?'waveX':'up'; R.beam.dim=u<.35?'groups2':u<.62?'alt':'roll'; R.beam.roll=u<.82?2:4; R.beam.rate=2+4*u; R.beam.int=.65+.6*u; R.laser.p=u; R.laser.int=.24+.86*u; R.laser.gate=u>.62?(u>.82?'q':'half'):''; } R.speed=1+u;
         white=end*end*end*.95; if(u>.5) st=Math.exp(-fract(b*r)*4)*(u-.4)*.55; hT=.45+.55*u; pT=.5*(1-sat(u*2.5)); bT=.3+.5*u;
         if(len>=8&&left<1.5) dark=1;
         // rockets climb in the blackout and burst exactly on the drop
-        if(!pre&&left<2.6&&left>1.2&&len>=8){ pre=1; const s=left/bps; fx.salvo('peony',lite?3:5,82,0,1.1,s,0); } break; }
+        if(show.autoPyro&&!pre&&left<2.6&&left>1.2&&len>=8){ pre=1; const s=left/bps; fx.salvo('peony',lite?3:5,82,0,1.1,s,0); } break; }
       case 'drop': { phrase(DROPS[n%DROPS.length],ip,len); hT=.72; bT=.65; if(ib%32===31&&f>.45) dark=1; break; }
-      case 'drop2': phrase(FINAL[n%FINAL.length],ip,len); hT=.9; bT=.9; if(ib%32===31&&f>.5) dark=1; if(left<4){ R.beam.dim='all'; R.beam.aim='fan'; R.laser.int=.45; palK='gold'; } break;
+      case 'drop2': phrase(FINAL[n%FINAL.length],ip,len); hT=.9; bT=.9; if(ib%32===31&&f>.5) dark=1; if(left<4){ if(!lookLock){ R.beam.dim='all'; R.beam.aim='fan'; R.laser.int=.45; } palK='gold'; } break;
       case 'raw': { phrase(RAWS[n%RAWS.length],ip,len); hT=.65; bT=.35; const L=LOOK[look]; if(L.gap){ const bar4=ib&3; if(bar4===3&&f>.5) dark=.95; else if(!calm) master=f<.62?1:.22; } if(ib%32===14||ib%32===15) st=fract(b*4)<.5?.75:0; if((ip%16===7||ip%32>=30)&&len>=16){ dark=1; st=0; eyesOnly=true; } break; }
-      case 'warm': { const w=n*2+(ip>>5); setLook(['porch','lounge','tide'][w%3],(ip&31)>=16); master=lerp(.55,.9,sat((n*64+b)/320)); hT=.30+.25*sat(n/4); bT=.12+.2*sat(n/4); break; }
-      case 'hush': setLook('still',false); master=b<8?0:.35*smooth(8,20,b); dark=b<1?.96:lerp(.96,.72,smooth(8,24,b)); if(left<4) dark=1; hT=.12; pT=smooth(3,12,b)*1.0; bT=.05; break;
-      case 'dawn': { const d=S.dawn; setLook('morning',false); master=.75*(1-smooth(.12,.55,d)); dark=.94*smooth(.30,.85,d); pd=lerp(.75,.3,smooth(.1,.7,d)); hT=.30*(1-smooth(.1,.5,d)); pT=.30*(1-smooth(.1,.4,d)); bT=.25*(1-smooth(0,.4,d)); break; }
+      case 'warm': { const w=n*2+(ip>>5); useLook(['porch','lounge','tide'][w%3],(ip&31)>=16); master=lerp(.55,.9,sat((n*64+b)/320)); hT=.30+.25*sat(n/4); bT=.12+.2*sat(n/4); break; }
+      case 'hush': useLook('still',false); master=b<8?0:.35*smooth(8,20,b); dark=b<1?.96:lerp(.96,.72,smooth(8,24,b)); if(left<4) dark=1; hT=.12; pT=smooth(3,12,b)*1.0; bT=.05; break;
+      case 'dawn': { const d=S.dawn; useLook('morning',false); master=.75*(1-smooth(.12,.55,d)); dark=.94*smooth(.30,.85,d); pd=lerp(.75,.3,smooth(.1,.7,d)); hT=.30*(1-smooth(.1,.5,d)); pT=.30*(1-smooth(.1,.4,d)); bT=.25*(1-smooth(0,.4,d)); break; }
       default: phrase(DROPS[0],ip,len);
     }
     if(calm){ master=Math.max(master,.6); dark*=.55; st=st>0?.0:0; }
     if(S.sleep!=null){ master=0; dark=.97; st=0; hT=pT=0; bT=.55*S.sleep; } // Hiisi sleeps
-    // palette
-    const pn=palK||(wk&&sec!=='break'?((ib>>4)&1?'gold':'ragna'):LOOK[look].pal), P=(S.hall&&HALL[pn])||PAL[pn]||PAL.fireice; tA.setRGB(P[0][0],P[0][1],P[0][2]); tB.setRGB(P[1][0],P[1][1],P[1][2]);
+    // palette. A colour picked at the desk is shown as picked in both venues
+    const pn=palLock||palK||(wk&&sec!=='break'?((ib>>4)&1?'gold':'ragna'):LOOK[look].pal), P=(S.hall&&!palLock&&HALL[pn])||PAL[pn]||PAL.fireice; tA.setRGB(P[0][0],P[0][1],P[0][2]); tB.setRGB(P[1][0],P[1][1],P[1][2]);
     if(white>0){ tA.lerp(WHITE,white); tB.lerp(WHITE,white); }
     if(pd<1){ tA.multiplyScalar(pd); tB.multiplyScalar(pd); } const bk=fx.out.black; dark=Math.max(dark,bk*(calm?.6:1)); if(dark>0){ const k=1-.97*dark; tA.multiplyScalar(k); tB.multiplyScalar(k); }
     const k=(snap&&!(calm&&sec===lastLookSec))||dark>.5?1:1-Math.exp(-dt*(calm?1.5:darkWas>.5?60:sec==='break'||sec==='gate'?1.2:6)); S.colA.lerp(tA,k); S.colB.lerp(tB,k); snap=false; darkWas=dark; lastLookSec=sec;
     R.beam.white=Math.max(LOOK[look].b.white||0,white); R.laser.white=white*.6; focus(ip,b,len,dt); const dq=S.droneShow&&sec==='break'?.42:1; R.master=master*(1-dark)/pd*dq*foc[0]; R.sheetMaster=master*(1-dark)/pd*dq*foc[2]; R.eyeMaster=eyesOnly?1:R.master/Math.max(.2,foc[0]); R.laserMaster=(sec==='raw'&&show.auto&&!calm?1:master)*(1-dark)/pd*dq*foc[1]; // raw: laser hits survive the dark off-beat if(eyesOnly) R.beam.eyes=1; else if(sec==='raw') R.beam.eyes=0;
+    // desk faders come last: group kills and the grand master. Pads (fx.trigger) are added later in fx.js, so they still read on top
+    const dm=Number.isFinite(show.dimmer)?sat(show.dimmer):1; dimV=Math.abs(dm-dimV)<.002?dm:dimV+(dm-dimV)*(1-Math.exp(-dt*14)); const bK=show.beamsOn?dimV:0, lK=show.lasersOn?dimV:0;
+    R.level=R.master*dimV; R.beamsOff=!show.beamsOn; R.master*=bK; R.eyeMaster*=bK; R.laserMaster*=lK; R.sheetMaster*=lK;
 
     // cues once per beat
     if(ib!==lastQ){ if(ib>lastQ&&ib>=0&&ib-lastQ<4) onBeat(ib,len,n); lastQ=ib; if(show.auto===false&&ib===0&&(sec==='drop'||sec==='drop2')) flashK=.6; }
 
     // light state for stage/world
-    flashK*=Math.exp(-dt*(calm?2:9)); const pst=fx.out.strobe; S.strobe=calm?0:Math.min(1,Math.max(st,flashK>.02?flashK:0,pst,fx.out.blinder*.18)); if(dark>.5&&pst<.5) S.strobe=0;
+    flashK*=Math.exp(-dt*(calm?2:9)); const pst=fx.out.strobe; S.strobe=calm?0:Math.min(1,Math.max(st*dimV,flashK>.02?flashK*dimV:0,pst,fx.out.blinder*.18)); if(dark>.5&&pst<.5) S.strobe=0;
     S.fire=fx.out.fire; S.flash.copy(fx.out.flash);
     const m=.75+.35*S.mood; hands+=(hT*m-hands)*(1-Math.exp(-dt*1.8)); phones+=(pT-phones)*(1-Math.exp(-dt*.9)); bands+=(bT*(1-dark*.4)-bands)*(1-Math.exp(-dt*2.5));
-    S.hands=sat(hands+(sec==='drop'||sec==='drop2'||sec==='raw'?S.kick*.12:0)); S.phones=sat(Math.max(phones,fx.out.phones)); S.bands=sat(Math.max(bands,fx.out.bands)); S.blackout=dark;
+    S.hands=sat(hands+(sec==='drop'||sec==='drop2'||sec==='raw'?S.kick*.12:0)); S.phones=sat(Math.max(phones,fx.out.phones)); S.bands=sat(Math.max(bands,fx.out.bands)); S.blackout=dimV<1?1-(1-dark)*dimV:dark; // stage LEDs and the light on the field follow the grand master
   }
   let darkWas=0, lastLookSec=''; const WHITE=new THREE.Color(1,.97,.93); PAL.ragna=[[1,.42,.04],[1,.07,.012]];
   return show;
