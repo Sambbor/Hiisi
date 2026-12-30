@@ -3,7 +3,7 @@
 const ORDER = ['intro','break','build','drop','raw','break','build','drop2','raw','drop'];   // then loops to index 1
 const TRACKS = [
   { id: 'hiisi', title: 'Hiisi herää', bpm: 150 },
-  { id: 'routa', title: 'Routa', bpm: 154 },
+  { id: 'routa', title: 'Routa', bpm: 154, v: 2 },
 ];
 const RATE = 44100, KICK_TAU = .095, LOOKAHEAD = 3.2;
 const FOH_PLACE = { low: .5, mid: .5, high: 0, music: .96, verb: .1, crowd: .95 };
@@ -39,11 +39,12 @@ export async function createAudio({ base = 'audio/', onProgress = null } = {}) {
     const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out.buffer;
   }
   async function readPack(id, progress) {
-    const json = fetch(base + id + '.json').then(r => {
+    const v = TRACKS.find(t => t.id === id)?.v, q = v ? '?v=' + v : '';
+    const json = fetch(base + id + '.json' + q).then(r => {
       if (!r.ok) throw new Error(id + '.json ' + r.status);
       return r.json();
     });
-    const [m, bytes] = await Promise.all([json, getBytes(base + id + '.mp3', id === 'ilta' ? 4.24e6 : 3.9e6, p => progress?.(.92 * p))]);
+    const [m, bytes] = await Promise.all([json, getBytes(base + id + '.mp3' + q, id === 'ilta' ? 4.24e6 : 3.9e6, p => progress?.(.92 * p))]);
     progress?.(.94);
     const buf = await decode(bytes, RATE), shift = findSync(buf, m.sync) - m.sync;
     // The original evening pack was rendered at 150 BPM and has no tempo field.

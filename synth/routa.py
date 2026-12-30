@@ -18,12 +18,12 @@ TAU = np.pi * 2
 OUT = Path(__file__).resolve().parents[1] / 'site' / 'audio'
 # Bars, energy range, pre-limiter RMS target in dB.
 FORM = {
-    'intro': (16, .45, .70, -11.2),
+    'intro': (16, .45, .70, -10.6),
     'break': (16, .18, .42, -16.8),
     'build': (8, .45, .95, -12.5),
-    'drop': (16, .92, .96, -7.45),
-    'raw': (16, .86, .93, -7.4),
-    'drop2': (16, .97, 1., -6.9),
+    'drop': (16, .92, .96, -7.8),
+    'raw': (16, .86, .93, -7.65),
+    'drop2': (16, .97, 1., -7.55),
 }
 # Sub root and close voicing. Bm9 -> Dmaj7 -> C#7 resolves into F#m.
 CHORDS = [(30, (57, 61, 66, 68)), (38, (57, 62, 66, 69)),
@@ -49,6 +49,24 @@ B = A[:2] + [
     [(0, 81), (3, 78), (6, 74), (8, 73), (11, 74), (14, 78)],
     [(0, 77), (6, 80), (8, 85), (12, 80), (14, 77)],
 ]
+# The drop answers the bells with clipped offbeat phrases. Each tuple gives
+# start, pitch and sounding length in sixteenths, leaving the rolls exposed.
+HOOK = [
+    [(2, 73, 2), (5, 78, 4), (10, 81, 3)],
+    [(2, 76, 3), (6, 74, 2)],
+    [(2, 71, 2), (5, 74, 3), (10, 78, 4)],
+    [(1, 76, 5), (10, 71, 2)],
+    [(2, 81, 4), (9, 76, 3), (14, 73, 2)],
+    [(2, 74, 3), (6, 78, 2)],
+    [(1, 78, 5), (10, 74, 3)],
+    [(2, 73, 3), (6, 68, 2)],
+]
+REPRISE = HOOK[:4] + [
+    [(2, 85, 5), (10, 81, 3)],
+    [(1, 83, 3), (6, 78, 2)],
+    [(2, 81, 3), (6, 78, 2), (10, 74, 4)],
+    [(1, 77, 3), (5, 80, 2), (9, 85, 2)],
+]
 
 
 def samples(beats):
@@ -57,6 +75,16 @@ def samples(beats):
 
 def hz(m):
     return 440 * 2 ** ((m - 69) / 12)
+
+
+def kick_root(name, bar):
+    if name == 'intro':
+        return (30, 30, 30, 28)[bar%4]
+    if name == 'drop' and bar < 8:
+        return (30, 30, 35, 28, 30, 30, 38, 37)[bar]
+    if name == 'raw':
+        return (30, 30, 30, 38, 30, 30, 28, 37)[bar%8]
+    return CHORDS[bar%8][0]
 
 
 def filt(x, freq, kind='lowpass', order=2):
@@ -106,36 +134,45 @@ def unison(m, t, seed, glide=0, width=.011, count=7):
     return x/np.sqrt(count), cycles
 
 
+def head_phase(t):
+    return TAU*phase(62 + 208*np.exp(-t/.015) + 970*np.exp(-t/.0021))
+
+
 def punch(t):
-    # Fixed falling drum head, noisy mallet and a high wooden knock.
-    p = TAU*phase(61 + 225*np.exp(-t/.018) + 1150*np.exp(-t/.0026))
+    # Saturate the membrane and the beater separately so the low sweep
+    # doesn't flatten the short, pitched knock at the front of the drum.
+    p = head_phase(t)
     mallet = np.random.default_rng(42).standard_normal(len(t))
-    click = band(mallet, 2300, 10500)*np.exp(-t/.005)
-    tok = np.sin(2.94*p+.35)*np.exp(-t/.016)
-    return np.tanh(2.45*np.sin(p) + 1.5*tok + 1.6*click)*np.exp(-t/.137)
+    click = band(mallet, 2450, 9400)*np.exp(-t/.0038)
+    tok = TAU*phase(1340 + 1930*np.exp(-t/.0045))
+    knock = np.sin(tok) + .52*np.sin(1.48*tok+.4) + .8*click
+    body = np.tanh(2.55*np.sin(p) + .62*np.sin(2.9*p)*np.exp(-t/.021))
+    return body*(1-.38*np.exp(-t/.009)) + .93*np.tanh(1.7*knock)*np.exp(-t/.013)
 
 
 @lru_cache(None)
 def kick(root, n, style):
     t = np.arange(n)/SR
     raw = style in ('gate', 'iron')
-    p = TAU*phase(hz(root)*(1 + .31*np.exp(-t/.06)))
-    # Sweep the distortion harmonics through two nasal resonances.
+    # Match the phase at the centre of the crossfade for every pitched tail.
+    p = TAU*phase(hz(root)*(1 + .29*np.exp(-t/.065)))
+    join = round(.058*SR)
+    p += head_phase(t)[join]-p[join]
     sub = np.sin(p)
-    grit = np.tanh(5*sub + (2.1 if raw else 1.1)*np.sin(3*p+.65))
-    ring = band(grit, 340, 620) + 1.5*band(grit, 950, 1510)
-    bite = np.tanh(3*grit + (13 if raw else 7)*ring + .65*np.sin(2*p))
+    # Bend the harmonics into two resonances, keeping distortion off the sub.
+    drive = np.exp(-np.maximum(t-.07, 0)/.095)
+    grit = np.tanh(5*sub + (2.35 if raw else 1.6)*np.sin(3*p+.85*drive))
+    ring = (1.6-drive)*band(grit, 315, 590) + (1+drive)*band(grit, 780, 1370)
+    bite = 1.65*grit + (11 if raw else 8)*ring + .9*np.sin(2*p)
     if style == 'iron':
-        bite = np.tanh(3*bite + 2.4*np.sin(11*p+4*sub))
-    tail = .60*sub + .22*np.sin(2*p-.3) + (.59 if raw else .44)*band(bite, 115, 6200)
-    gate = {'gate': .255, 'iron': .315, 'short': .17}.get(style, .39)
-    tail *= ramp((gate-t)/(.015 if raw else .055))
-    if style == 'short':
-        tail += (.49*sub + .21*np.sin(2*p) + .13*bite)*ramp((t-.155)/.16)
-    mix = ramp((t-.043)/.035)
-    head = punch(t)
-    x = 1.25*(head+.28*band(head, 1100, 4000))*(1-mix) + tail*mix
-    return filt(x, 23, 'highpass')*env(t, .0003, .011)
+        bite += 2.6*np.sin(9*p+4*sub)
+    crunch = band(np.tanh(bite), 175, 4800)
+    tail = .84*sub + .21*np.sin(2*p-.27) + (.69 if raw else .51)*crunch
+    gate = {'gate': .267, 'iron': .321, 'short': .215}.get(style, .376)
+    tail *= ramp((gate-t)/(.014 if raw else .052))
+    mix = ramp((t-.047)/.022)
+    x = 1.23*punch(t)*(1-mix) + tail*mix
+    return x*env(t, .00022, .010)
 
 
 def bell(m, decay):
@@ -152,8 +189,8 @@ def cry(m, length, down):
     bend = np.interp(u, [0, .13, .57, 1], [7, 0, -2, -14] if down else [-12, 0, 7, 5])
     p = TAU*phase(hz(m+bend+.34*np.sin(TAU*6.5*t)))
     y = np.tanh(4*np.sin(p+1.6*np.sin(2.01*p)) + 1.4*np.sin(3.02*p))
-    vowel = band(y, 520, 920)*(1-u) + band(y, 1300, 2300)*u
-    return band(np.tanh(y*.6 + 4*vowel), 245, 7400)*env(t, .009, .055)
+    vowel = band(y, 430, 830)*(1-u) + band(y, 950, 1650)*u
+    return band(np.tanh(y*.6 + 4*vowel), 230, 3800)*env(t, .006, .045)
 
 
 def rhythm(name, beats):
@@ -206,21 +243,27 @@ class Section:
             return
         for j, (at, v) in enumerate(self.hits):
             bar = int(at//4)
-            root = CHORDS[bar%8][0]
+            root = kick_root(self.name, bar)
             style = 'full'
             if raw:
-                root = (30, 30, 30, 38, 30, 30, 28, 37)[bar%8]
                 style = 'iron' if 16 <= at < 24 or 34 <= at < 48 else 'gate'
             elif build:
                 root, style = 30+max(0, at-22)*1.3, 'short'
-            elif self.name == 'intro' and bar < 12:
-                style = 'short'
+            elif self.name == 'intro' and bar < 8:
+                style = 'gate'
+            elif self.name == 'drop' and bar in (3, 7):
+                style = 'iron'
             gap = self.hits[j+1][0]-at if j+1 < len(self.hits) else self.beats-at
             n = samples(min(1, gap))-225
             self.put('kick', at, kick(root, n, style), v)
             i = samples(at)
-            t = np.arange(int(.245*SR))/SR
-            self.duck[i:i+len(t)] = v*ramp((.235-t)/.185)**1.35
+            # Start closing 5 ms early, hold through the head and release
+            # into the offbeat. Preserve the deeper dip on overlapping rolls.
+            start = max(0, i-round(.005*SR))
+            end = i+round(.237*SR)
+            t = np.arange(start-i, end-i)/SR
+            dip = ramp(1+t/.005)*ramp((.237-t)/.162)
+            self.duck[start:end] = np.maximum(self.duck[start:end], dip)
             if build or (at%2 == 1 and (self.name != 'intro' or at >= 16)):
                 t = np.arange(int(.24*SR))/SR
                 p = TAU*phase((188+105*np.exp(-t/.018))*(1+at/58 if build else 1))
@@ -228,7 +271,7 @@ class Section:
                 clap = noise*(1+.7*np.cos(460*t)*np.exp(-t/.034)) + .61*np.sin(p)
                 gain = .10+.25*at/31 if build else .22
                 self.put('kit', at+.018, clap*np.exp(-t/.059)*env(t, .0007, .04), gain*v)
-        self.duck = ndimage.uniform_filter1d(self.duck, 260)
+        self.duck = ndimage.uniform_filter1d(self.duck, 80)
         if build:
             return
         for b in range(self.beats):
@@ -237,11 +280,11 @@ class Section:
             for h in (.25, .5, .75):
                 big = h == .5
                 t = np.arange(samples(.65))/SR
-                hat = band(self.rng.normal(size=len(t)), 6000, 15700)
+                hat = band(self.rng.normal(size=len(t)), 5800, 13200)
                 if self.name == 'drop2':
                     hat += .32*np.sin(TAU*7381*t)*np.sin(TAU*3410*t)
-                self.put('kit', b+h, hat*np.exp(-t/(.067 if big else .015))*env(t, .001, .03),
-                         .17 if big else .077, self.rng.uniform(-.63, .63))
+                self.put('kit', b+h, np.tanh(hat)*np.exp(-t/(.067 if big else .015))*env(t, .001, .03),
+                         .17 if big else .077, self.rng.uniform(-.89, .89))
 
     def harmony(self):
         calm = self.name == 'break'
@@ -256,72 +299,95 @@ class Section:
                 p = TAU*hz(root)*t
                 reese = np.tanh(2*np.sin(p*1.011)+2*np.sin(p*.989))
                 self.put('bass', at, (.84*np.sin(p)+.44*band(reese, 100, 520))*env(t, .15, .55))
-            if calm or self.name == 'intro' or self.name == 'drop2':
                 for j, ix in enumerate((0, 2, 3, 1, 2, 0, 3, 2)):
                     if bar < 4 and j%2:
                         continue
                     m = chord[ix]+(12 if j in (2, 6) else 0)
                     self.put('ice', at+j/2, bell(m, .22), .45 if j%2 else .65, .56*(-1)**j)
         b = self.b/self.beats
-        cutoff = (.18+.82*b if calm else b if self.name in ('build','intro') else .9)
+        cutoff = .13+.65*b if calm else b
         self.audio['pad'] = sweep(filt(self.audio['pad'], 170, 'highpass'), cutoff, [400, 900, 2300, 7100])
 
+    def stabs(self):
+        # Low, short fifths answer the kick. Close the filter immediately
+        # after each strike and leave the end of each four-bar phrase open.
+        intro = self.name == 'intro'
+        for bar in range(self.bars):
+            root = kick_root(self.name, bar)
+            early = intro or (self.name == 'drop' and bar < 8)
+            offsets = ((1.5, 2.75), (.5, 3.5), (1.5, 2.5), (.5,))[bar%4] if early else (3.5,)
+            if intro and bar < 4:
+                offsets = offsets[:1] if bar%2 else ()
+            if not early and bar%2 == 0:
+                offsets = (1.75,)
+            for j, offset in enumerate(offsets):
+                t = np.arange(samples(.55))/SR
+                p = TAU*phase(hz(root+24+4*np.exp(-t/.012)))
+                x = np.tanh(2.6*np.sin(p+.9*np.sin(3*p))+1.4*np.sin(1.5*p))
+                x = sweep(x, np.exp(-t/.055), [440, 1300, 3700])
+                self.put('pad', 4*bar+offset, x*np.exp(-t/.074)*env(t, .0015, .04),
+                         .72 if j else 1, .63*(-1)**(bar+j))
+            if early and bar%2:
+                self.put('ice', 4*bar+1.5, cry(root+31, .75 if bar%4 == 3 else .46, bar%4 == 3),
+                         .85, .42*(-1)**(bar//2))
+        self.audio['pad'] = filt(self.audio['pad'], 155, 'highpass')
+
     def hook(self):
-        calm, final = self.name == 'break', self.name == 'drop2'
+        calm = self.name == 'break'
+        heavy = self.name in ('drop', 'drop2')
         last = None
         for bar, row in enumerate((A+B)[:self.bars]):
-            chord = CHORDS[bar%8][1]
-            if self.name == 'intro' and bar in (3, 7, 11, 15):
-                self.put('lead', 4*bar+1.5, cry(64 if bar%8 == 3 else 73, 2, bar > 7), .95)
-            for j, (pos, m) in enumerate(row):
+            if self.name == 'drop' and bar < 8:
+                continue
+            if heavy:
+                notes = (REPRISE if self.name == 'drop2' and bar >= 8 else HOOK)[bar%8]
+            else:
+                notes = [(pos, m, (row[j+1][0] if j+1 < len(row) else 16)-pos)
+                         for j, (pos, m) in enumerate(row)]
+            for pos, m, length in notes:
                 at = 4*bar + pos/4
-                span = ((row[j+1][0] if j+1 < len(row) else 16)-pos)/4
                 if calm and bar < 8:
                     self.put('ice', at, bell(m-12 if bar < 4 else m, .52), 1.3)
                     continue
-                if self.name == 'intro' and bar < 8:
-                    continue
-                t = np.arange(samples(span))/SR
-                bend = np.clip(last-m, -5, 5) if last else 0
+                t = np.arange(samples(length/4))/SR
+                bend = np.clip(last-m, -5, 5) if last and not heavy else 0
                 last = m
                 seed = int(1000*at)
-                x, p = unison(m, t, seed, bend, count=9)
-                x += .57*unison(m-12, t, seed+1, bend, .008, 5)[0]
+                x, p = unison(m, t, seed, bend, count=5 if heavy else 9)
+                x += (.83 if heavy else .57)*unison(m-12, t, seed+1, bend, .008, 5)[0]
                 x += .47*np.tanh(2.2*np.sin(TAU*p))
-                if final or bar >= 8:
+                if calm:
+                    chord = CHORDS[bar%8][1]
                     lower = max(q for base in chord for q in (base, base+12) if q <= m-3)
                     x += .53*unison(lower, t, seed+2, width=.009, count=5)[0]
-                if final:
-                    x += .30*unison(m+12, t, seed+3, bend, .006, 5)[0]
-                    if span >= 1:
-                        self.put('ice', at+.5, bell(chord[2]+24, .16), .75, .48)
                 gate = env(t, .004, .023)*ramp((t[-1]*.94-t)/.014)
                 self.put('lead', at, x*gate*(.86+.25*np.exp(-t/.048)))
         x = filt(self.audio['lead'], 225, 'highpass')
         x = np.tanh(1.38*(x + .53*band(x, 1600, 6400)))
         u = self.b/self.beats
-        if self.name in ('intro', 'break', 'build'):
-            u = u if self.name == 'build' else 2*u-1
-            if self.name == 'intro':
-                x = sweep(x, u, [1800, 2900, 4100])
-            else:
-                x = sweep(x, u, [1700, 3800, 11000] if self.name == 'build' else [420, 890, 1900, 5800])
+        if calm:
+            x = sweep(x, 2*u-1, [420, 820, 1650, 3600])
+            self.audio['ice'] = filt(self.audio['ice'], 3100)
+        elif heavy:
+            x = filt(x, 5400)
+        else:
+            x = sweep(x, u, [1700, 3800, 11000])
         self.audio['lead'] = x
 
     def machine(self):
         for bar in range(16):
             at = bar*4
             down = bar%2 == 1
-            if bar != 8:
-                self.put('lead', at+.36, cry((66, 73, 69, 78)[bar%4], .84 if down else 1.57, down),
-                         .85, .3 if down else -.3)
-            for j in ((2, 2.75, 3.5) if down else (2.5, 3.25)):
+            if bar not in (3, 8, 11, 15):
+                self.put('lead', at+.42, cry((61, 66, 64, 69)[bar%4], .49 if down else .92, down),
+                         .85, .55 if down else -.55)
+            for j in ((2.5, 3.25) if down else (2.5,)):
                 t = np.arange(samples(.65))/SR
                 m = (54, 61, 66, 57)[(int(4*j)+bar)%4]
                 p = TAU*hz(m)*t
                 acid = np.tanh(2*np.sin(p+5*np.exp(-t/.057)*np.sin(3*p)))
-                self.put('ice', at+j, acid*np.exp(-t/.075)*env(t, .002, .04), .88, (-1)**bar*.43)
-        self.put('lead', 30, cry(78, 1.52, True), 1.16)
+                self.put('ice', at+j, acid*np.exp(-t/.075)*env(t, .002, .04), .88, (-1)**bar*.62)
+        self.put('lead', 30, cry(69, 1.32, True), 1.05)
 
     def atmosphere(self):
         for at in range(0, self.beats, 16):
@@ -343,35 +409,42 @@ class Section:
     def mix(self):
         # Relative bus levels, then duck the wide layers around each transient.
         levels = {
-            'intro': (1, 0, .21, .22, .39, .27, .14),
-            'break': (0, .64, 0, .48, .43, .52, .14),
+            'intro': (1.19, 0, .24, .15, 0, .11, .13),
+            'break': (0, .71, 0, .48, .38, .44, .12),
             'build': (.81, 0, .51, .28, .58, 0, .41),
-            'drop': (1, 0, .24, .33, .77, 0, .14),
-            'raw': (1, 0, .21, 0, .49, .31, .12),
-            'drop2': (1, 0, .26, .35, .81, .21, .16),
+            'drop': (1.24, 0, .25, .17, .46, .12, .13),
+            'raw': (1.26, 0, .24, 0, .34, .21, .11),
+            'drop2': (1.24, 0, .27, .18, .51, 0, .14),
         }
         drums, music = np.zeros((2, 2, self.n))
+        heavy = self.name not in ('break', 'build')
         for (k, x), g in zip(self.audio.items(), levels[self.name]):
             if not g:
                 continue
-            x *= g/np.std(x[:, :samples(self.beats)])
-            if k in ('kick', 'bass', 'kit'):
+            ref = np.std(x[:, :samples(self.beats)])
+            # A rest shouldn't boost the remaining notes to compensate.
+            if heavy and k in ('pad', 'lead', 'ice'):
+                ref = max(ref, {'pad': .18, 'lead': .48, 'ice': .29}[k])
+            x *= g/ref
+            if k in ('kick', 'bass'):
                 drums += x
+            elif k == 'kit':
+                drums += x*(1-.48*self.duck)
             elif k == 'air':
-                drums += x*(1-.45*self.duck)
+                drums += x*(1-.79*self.duck)
             else:
                 music += x
         wet = np.zeros_like(music)
-        echo = band(music.mean(0), 470, 6300)
-        for j in range(1, 7):
+        echo = band(music.mean(0), 470, 4400)
+        for j in range(1, 4 if heavy else 7):
             d = samples(.75*j)
-            wet[j%2, d:] += echo[:-d]*.38*.56**(j-1)
-        t = np.arange(3*SR)/SR
+            wet[j%2, d:] += echo[:-d]*(.18 if heavy else .33)*.51**(j-1)
+        t = np.arange(SR if heavy else 3*SR)/SR
         for ch in range(2):
-            ir = band(self.rng.normal(size=len(t)), 350, 7600)*np.exp(-t*2.35)*ramp((t-.036)/.025)
+            ir = band(self.rng.normal(size=len(t)), 450, 5200)*np.exp(-t*(6 if heavy else 2.35))*ramp((t-.036)/.025)
             ir /= np.linalg.norm(ir)
-            wet[ch] += .38*signal.fftconvolve(music[ch], ir)[:self.n]
-        x = drums + music*(1-.83*self.duck) + wet*(1-.93*self.duck)
+            wet[ch] += (.16 if heavy else .34)*signal.fftconvolve(music[ch], ir)[:self.n]
+        x = drums + music*(1-.97*self.duck) + wet*(1-self.duck)**2
         if self.name == 'break':
             x *= .70 + .55*ramp(self.b/64)
         if self.name == 'build':
@@ -383,17 +456,19 @@ class Section:
 
 
 def master(x, beats, db):
-    mid = filt(x.mean(0), 24, 'highpass')
+    mid = filt(x.mean(0), 20, 'highpass')
     side = filt((x[0]-x[1])/2, 155, 'highpass', 3)
     x = np.stack((mid+side, mid-side))
+    x = filt(x, 16000, order=4)
     x *= 10**(db/20)/np.std(x[:, :samples(beats)])
     # Soft knee and linked lookahead. Reserve space for codec overshoots.
     a = abs(x)
-    x = np.sign(x)*np.where(a < .58, a, .58+.28*np.tanh((a-.58)/.28))
-    x = filt(filt(x, 20, 'highpass'), 16000, order=4)
-    peak = ndimage.maximum_filter1d(abs(x).max(0), 1101)
-    x *= ndimage.uniform_filter1d(np.minimum(1, .815/(peak+1e-8)), 531)
-    x -= x.mean(axis=1, keepdims=True)
+    x = np.sign(x)*np.where(a < .68, a, .68+.20*np.tanh((a-.68)/.20))
+    x = filt(x, 15000, order=4)
+    peak = ndimage.maximum_filter1d(abs(x).max(0), 535)
+    x *= ndimage.uniform_filter1d(np.minimum(1, .805/(peak+1e-8)), 261)
+    # Remove DC after gain changes, without rotating the sub or filling rests.
+    x = signal.sosfiltfilt(signal.butter(2, 8, 'highpass', fs=SR, output='sos'), x)
     return x.astype('f')
 
 
@@ -408,6 +483,10 @@ def render():
         s.drums()
         if k == 'raw':
             s.machine()
+        elif k in ('intro', 'drop', 'drop2'):
+            s.stabs()
+            if k != 'intro':
+                s.hook()
         else:
             s.harmony()
             s.hook()
