@@ -74,9 +74,8 @@ export function createStage(THREE, ctx) {
     else if (sec === 'intro') { const u = Math.min(1, b/Math.max(8, S.sectionLen)); J.nod.t = .20 - .22*Math.max(0, (u-.45)/.55); J.y.t = -1.4*(1-u); J.open.t = -.10 + .10*u; J.jaw.t = .02 + .03*u; J.yaw.t = u > .8 ? Math.sin((u-.8)*31)*.25 : Math.sin(S.time*.15)*.04; w = 1.6; }
     else if (sec === 'break' || sec === 'warm' || sec === 'hush' || sec === 'dawn') { const wake = sec === 'break' ? Math.max(0, 1-left/8) : sec === 'hush' ? Math.max(0, 1-left/14) : 0; J.nod.t = .30*(1-wake) + .018*Math.sin(S.time*.9); J.y.t = -2.4*(1-wake) + .25*Math.sin(S.time*.9); J.open.t = -.17*(1-wake); J.jaw.t = .02 + .015*Math.sin(S.time*.9); J.yaw.t = .05*Math.sin(S.time*.11); w = 1.3; }
     else if (sec === 'build') { const u = S.build, inh = Math.max(0, 1-left/3); J.nod.t = .02 - .10*u - .20*inh; J.y.t = 1.2*inh; J.z.t = -2.6*inh; J.open.t = -.17*(1-u) - .06*inh; J.jaw.t = .03 + .10*u*u + .12*inh; J.yaw.t = Math.sin(S.time*(1+5*u))*.03*u; J.roll.t = Math.sin(S.time*33)*.006*u*u*calm; w = 3 + 4*u; }
-    else { // drops, raw and own tracks
-      if (pSec !== sec || b < pb-2) { if (sec !== 'raw') roar(2.0, true); else roar(1.0, false); }
-      const nb = ib !== Math.floor(pb); if (nb && ib > 2) { if (ib%32 === 0 || (aw && ib%16 === 0)) roar(1.6, true); else if (sec === 'raw' && ib%16 === 8) roar(.9, false); }
+    else { // drops, raw and own tracks (roar/fire breath is manual-only via Hirvi pad)
+      const nb = ib !== Math.floor(pb);
       const half = Math.cos(S.beat*Math.PI), hit = Math.exp(-S.beatPhase*3.5); J.nod.t = .03 + (sec === 'raw' ? .13*hit : .075*half)*(.7+.5*aw)*calm; J.y.t = .5 - .5*half; J.z.t = 1.5; J.open.t = .04 + .05*kick; J.jaw.t = .10 + (sec === 'raw' ? .22*hit : .06*hit);
       if (nb && ib%4 === 0) { const q = ib%16; const pl = S.view === 'crowd' ? Math.max(-.30, Math.min(.30, Math.atan2(S.player.x, S.player.z+9))) : 0; lookT = q === 0 ? 0 : q === 4 ? .26 : q === 8 ? pl : -.26; } J.yaw.t = lookT; J.roll.t = lookT*-.22; w = sec === 'raw' ? 11 : 7; }
     pSec = sec; pb = b;

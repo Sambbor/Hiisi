@@ -110,7 +110,7 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
   VIEWS.forEach(v=>$('v-'+v).onclick=()=>setView(v));
   const MUS=[['break','Katko','Q'],['build','Nostatus','W'],['drop','Pudotus','E'],['raw','Raaka','R']];
   const queue=k=>{ if(E.on||Z.on)return; if(audio.live||audio.soft){ if(!V.on)vibe(true,true); const b=st.beat*(st.bpm<100?2:1); V.sec=k; V.b0=Math.floor(b); V.hold=b+(k==='build'?16:64); V.slot=Math.floor(b/8); return; } audio.queue(k); };
-  const onFx=(n,k)=>{ if(!inside||E.phase==='walk'||!SFX[n]||(autoSfx[n]||0)>S.time)return; autoSfx[n]=S.time+.7; audio.sfx(S.hall&&n==='roar'?'swan':SFX[n],{gain:n==='roar'?.9*k:.45*Math.min(1,k||1)}); };
+  const onFx=(n,k)=>{ if(!inside||E.phase==='walk'||!SFX[n]||(autoSfx[n]||0)>S.time)return; autoSfx[n]=S.time+.7; audio.sfx(S.hall&&n==='roar'?'swan':SFX[n],{gain:n==='roar'?.5*k:.45*Math.min(1,k||1)}); };
   const foh=createFohUi($('foh'),{ ctx, getShow:()=>show, fire, queue, FX, MUS, onAutoChange:v=>{ $('auto').checked=v; } });
   const holdBtn=(id,on,off)=>{ const b=$(id); b.addEventListener('pointerdown',e=>{e.preventDefault();on();}); if(off)for(const n of ['pointerup','pointercancel','pointerleave'])b.addEventListener(n,off); };
   holdBtn('a-jump',()=>P.jump()); const togHands=()=>P.hands=!P.hands, togPhone=()=>P.phone=!P.phone, togFlag=()=>{ P.flag=D.setFlag(); }, togCam=()=>{ if(!P.dancing)P.third=!P.third; }; $('a-hands').onclick=togHands; $('a-phone').onclick=togPhone; $('a-dance').onclick=()=>D.start(); $('a-shout').onclick=D.shout; $('a-pit').onclick=D.pit; $('a-ride').onclick=D.setRide; $('a-flag').onclick=togFlag; $('a-nap').onclick=nap; $('cam').onclick=togCam;
