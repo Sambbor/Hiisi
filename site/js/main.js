@@ -41,6 +41,7 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
     st.group.visible=f.group.visible=false; scene.add(st.group,f.group); return VENUES[v]={ stage:st, fx:f, show:s }; }
   const drones=createDrones(THREE,ctx), rain=createRain(THREE,ctx); scene.add(world.group,drones.mesh,rain.mesh);
   const P=createPlayer(THREE,ctx,$('c'),$('stick')), avatar=createAvatar(THREE,ctx); scene.add(avatar.group);
+  P.setWheel(world.wheel);
 
   // --- the whole evening: path and gate are built when the mode is first chosen
   let path=null, night=false; async function needPath(onP){ if(path)return; const p=createPathFn(THREE,ctx); await breathe(); await warm([p.group],onP); if(!path){ path=p; scene.add(path.group); } }
@@ -82,15 +83,16 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
   let whisT, helpT=0; const autoSfx={}; const whisper=t=>{ $('whisper').textContent=t; $('whisper').classList.add('on'); clearTimeout(whisT); whisT=setTimeout(()=>$('whisper').classList.remove('on'),4600); };
   const SKIP={ walk:'Ohita polku', warm:'Siirry pääsettiin', main:'Siirry auringonnousuun' };
   const lateD={}, Z=createSleep(ctx,lateD,audio,{ whisper, stomp:MOVES.findIndex(m=>m.id==='stomp'), stompId:ID.stomp,
-    quiet(){ if(E.on){ S.fill=1; if(P.z>75){ P.x=0; P.z=47; P.yaw=P.faceYaw=0; P.pitch=.25; } } /* the dark carries latecomers to the field */ if(S.view!=='crowd')setView('crowd'); D.stop(); if(D.ride)D.setRide(); P.hands=P.phone=false; if(document.pointerLockElement&&touch)document.exitPointerLock(); $('msg').hidden=true; helpT=.01; },
+    quiet(){ P.exitWheel(); if(E.on){ S.fill=1; if(P.z>75){ P.x=0; P.z=47; P.yaw=P.faceYaw=0; P.pitch=.25; } } /* the dark carries latecomers to the field */ if(S.view!=='crowd')setView('crowd'); D.stop(); if(D.ride)D.setRide(); P.hands=P.phone=false; if(document.pointerLockElement&&touch)document.exitPointerLock(); $('msg').hidden=true; helpT=.01; },
     help(){ help(touch?'Paina Vasen ja Oikea vuorotellen, kun palkki osuu alareunaan ja maa sykkii.':'Paina nuolta vasemmalle ja oikealle vuorotellen, kun palkki osuu alareunaan ja maa sykkii.'); },
     sleeping(on){ P.upT=on; $('hud').classList.toggle('sleeping',on); $('sec').textContent=on?'Hiisi nukkuu':''; }, pulse(v,beat){ $('pulse').style.opacity=v.toFixed(3); if(beat&&touch&&beat!==buzz){ buzz=beat; try{ navigator.vibrate?.(28); }catch{} } },
     awake(){ calmDown(); mood=1.1; if(E.on)E.stats.hits++; } }); let buzz=0;
   const E=createEvening(ctx,P,audio,{ whisper, banner,
-    phase(p){ const h=$('hud').classList; h.toggle('walk',p==='walk'); h.toggle('evening',p!=='off'); h.toggle('dawn',p==='dawn'||p==='over'); foh?.setEvening(p!=='off'); if(p==='dawn'){ D.stop(); if(D.ride)D.setRide(); } $('skip').hidden=!SKIP[p]; $('skip').textContent=SKIP[p]?SKIP[p]+(touch?'':' (N)'):''; $('again').textContent=p==='off'?'Aloita koko ilta':'Lopeta ilta'; if(p==='walk')help(touch?'Vedä vasemmalta: kävele ääntä kohti. Vedä oikealta: katsele ympärillesi.':'Kävele ääntä kohti: W ja hiiri. Shift juoksee.'); if(p==='warm')help(HELP.crowd); if(p==='main')help('Yö on sinun. Valot ja Kopteri aukeavat vasemmalta alhaalta.'); },
+    phase(p){ const h=$('hud').classList; h.toggle('walk',p==='walk'); h.toggle('evening',p!=='off'); h.toggle('dawn',p==='dawn'||p==='over'); foh?.setEvening(p!=='off'); if(p==='dawn'){ P.exitWheel(); D.stop(); if(D.ride)D.setRide(); } $('skip').hidden=!SKIP[p]; $('skip').textContent=SKIP[p]?SKIP[p]+(touch?'':' (N)'):''; $('again').textContent=p==='off'?'Aloita koko ilta':'Lopeta ilta'; if(p==='walk')help(touch?'Vedä vasemmalta: kävele ääntä kohti. Vedä oikealta: katsele ympärillesi.':'Kävele ääntä kohti: W ja hiiri. Shift juoksee.'); if(p==='warm')help(HELP.crowd); if(p==='main')help('Yö on sinun. Valot ja Kopteri aukeavat vasemmalta alhaalta.'); },
     gate(){ banner('Tervetuloa Hiiteen'); path.pass?.(); }, roar(){ autoSfx.roar=S.time+4; S.roarWant=1; },
     end(s){ if(document.pointerLockElement)document.exitPointerLock(); D.stop(); const L=[s.metres>20?`Kävelit ${Math.round(s.metres/10)*10} metriä.`:'',s.hits>1?`Osuit tahtiin ${s.hits} kertaa, paras putki ${s.combo}.`:'',s.awake>1?`Hiisi heräsi ${s.awake} kertaa.`:s.awake?'Hiisi heräsi.':''].filter(Boolean); $('endt').replaceChildren(...L.map(t=>{ const p=document.createElement('p'); p.textContent=t; return p; })); $('end').hidden=false; $('e-stay').focus({preventScroll:true}); } },Z);
   const calmDown=()=>{ S.awake=0; awakeUntil=-1; mood=.2; M.sec=''; }; // the beat counter restarts, so an old awakening must not linger
+  const resetArc=()=>{ for(const v of Object.values(VENUES))v.show.resetArc?.(); };
   // The track and evening pack can finish in either order.
   let eveningProgress=null, songProgress=null, songRequest=0;
   const trackMenus=[$('track0'),$('track1')];
@@ -123,7 +125,9 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
       const selected=await audio.selectTrack(id,p=>{
         if(songProgress!==null&&$('track0').value===id){ songProgress=p; gateStatus(); }
       });
-      if(!selected||request!==songRequest||!inside)return;
+      if(!selected||request!==songRequest)return;
+      resetArc();
+      if(!inside)return;
       if(audio.live||audio.duration){
         vibe(false,true); calmDown(); audio.useBuiltIn('intro');
       }
@@ -165,7 +169,7 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
     foh:touch?'Olet valotornissa. Pidä Laserit, Strobo, Sokaisu tai Pimennys pohjassa, niin tehoste jatkuu. Tahti odottaa seuraavaa iskua.':'Olet valotornissa. Pidä 2, 6, 7 tai 8 pohjassa, niin tehoste jatkuu. Shift + numero odottaa iskua, välilyönti on Drop-isku.',
     drone:'Kuvakopteri lentää itse. Näpäytä, niin kuvakulma vaihtuu.' };
   const canPlay=()=>!(E.phase==='walk'||Z.on&&Z.phase!=='fall');
-  function setView(v){ if(v==='dj')v='foh'; if((E.phase==='walk'||Z.on&&Z.phase!=='fall')&&v!=='crowd')return; foh.releaseAll(); D.stop(); if(v!=='crowd'&&D.ride)D.setRide(); S.view=v; VIEWS.forEach(x=>$('v-'+x).setAttribute('aria-pressed',x===v)); $('acts').hidden=v!=='crowd'; $('foh').hidden=v!=='foh'; if(v==='foh'){ P.resetFoh(true); foh.sync(); } if(v!=='crowd'){P.phone=P.hands=false;} if(v==='drone')P.cut();
+  function setView(v){ if(v==='dj')v='foh'; if((E.phase==='walk'||Z.on&&Z.phase!=='fall')&&v!=='crowd')return; foh.releaseAll(); D.stop(); if(v!=='crowd'){ P.exitWheel(); if(D.ride)D.setRide(); } S.view=v; VIEWS.forEach(x=>$('v-'+x).setAttribute('aria-pressed',x===v)); $('acts').hidden=v!=='crowd'; $('foh').hidden=v!=='foh'; if(v==='foh'){ P.resetFoh(true); foh.sync(); } if(v!=='crowd'){P.phone=P.hands=false;} if(v==='drone')P.cut();
     if(v!=='crowd'&&document.pointerLockElement)document.exitPointerLock(); audio.setPlace?.(v); help(E.on&&v==='foh'?(touch?'Olet valotornissa. Pidä Laserit, Strobo, Sokaisu tai Pimennys pohjassa. Illan ohjelma soi itsestään.':'Olet valotornissa. Pidä 2, 6, 7 tai 8 pohjassa, välilyönti on Drop-isku. Illan ohjelma soi itsestään.'):HELP[v]); }
   function help(t){ $('help').textContent=t; $('help').style.opacity=1; helpT=8; }
   VIEWS.forEach(v=>$('v-'+v).onclick=()=>setView(v));
@@ -178,16 +182,22 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
     onHold:(k,on)=>{ if(!on)return; if(!canPlay())return false; if((cool[k]||0)<S.time){ cool[k]=S.time+5; mood+=.035; } },
     onDropHit:()=>{ if(!canPlay())return; fx.dropHit(S.hall); if((cool.drophit||0)<S.time){ cool.drophit=S.time+5; mood+=.035; } } });
   const holdBtn=(id,on,off)=>{ const b=$(id); b.addEventListener('pointerdown',e=>{e.preventDefault();on();}); if(off)for(const n of ['pointerup','pointercancel','pointerleave'])b.addEventListener(n,off); };
-  holdBtn('a-jump',()=>P.jump()); const togHands=()=>P.hands=!P.hands, togPhone=()=>P.phone=!P.phone, togFlag=()=>{ P.flag=D.setFlag(); }, togCam=()=>{ if(!P.dancing)P.third=!P.third; }; $('a-hands').onclick=togHands; $('a-phone').onclick=togPhone; $('a-dance').onclick=()=>D.start(); $('a-shout').onclick=D.shout; $('a-pit').onclick=D.pit; $('a-ride').onclick=D.setRide; $('a-flag').onclick=togFlag; $('a-nap').onclick=nap; $('cam').onclick=togCam;
+  const togWheel=()=>{ if(!P.wheel){ if(!P.nearWheel||!canPlay())return; D.stop(); if(D.ride)D.setRide(); D.flag=P.flag=0; P.hands=P.phone=false; if(P.enterWheel())help(touch?'Olet maailmanpyörässä. Katsele ympärillesi vetämällä ruutua.':'Olet maailmanpyörässä. Katsele ympärillesi hiirellä tai nuolilla, T tai Esc poistuu.'); } else P.exitWheel(); };
+  holdBtn('a-jump',()=>{ if(!P.wheel)P.jump(); }); const togHands=()=>{ if(!P.wheel)P.hands=!P.hands; }, togPhone=()=>{ if(!P.wheel)P.phone=!P.phone; }, togFlag=()=>{ if(!P.wheel)P.flag=D.setFlag(); }, togCam=()=>{ if(!P.dancing&&!P.wheel)P.third=!P.third; }; $('a-hands').onclick=togHands; $('a-phone').onclick=togPhone; $('a-dance').onclick=()=>{ if(!P.wheel)D.start(); }; $('a-shout').onclick=D.shout; $('a-pit').onclick=()=>{ if(!P.wheel)D.pit(); }; $('a-ride').onclick=()=>{ if(!P.wheel)D.setRide(); }; $('a-wheel').onclick=togWheel; $('a-flag').onclick=togFlag; $('a-nap').onclick=()=>{ if(!P.wheel)nap(); }; $('cam').onclick=togCam;
+  const wheelLockIds=['a-dance','a-pit','a-ride','a-flag','a-phone','a-hands','a-nap','a-jump']; let wasWheel=false;
   $('c').addEventListener('click',()=>{ if(inside&&S.view==='drone')P.cut(); });
   addEventListener('keydown',e=>{ if(!inside||!$('end').hidden||e.ctrlKey||e.metaKey||/INPUT|SELECT/.test(e.target.tagName)&&e.target.type!=='checkbox')return; const c=e.code;
     if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(c)){ e.preventDefault(); if(document.activeElement!==document.body)document.activeElement.blur(); }
     if(!e.repeat&&c==='KeyN'&&E.on&&!$('skip').hidden){ $('skip').click(); return; }
     if(!e.repeat){ if(E.phase==='walk'&&!['KeyF','KeyE','KeyH','Space'].includes(c)){ P.key(c,true); return; } const late=e.shiftKey||/^Numpad\d$/.test(c)&&e.getModifierState('NumLock')&&!/^\d$/.test(e.key); if(S.view==='foh'&&foh.onKey(c,late))return; const n=/^(Digit|Numpad)([0-9])$/.exec(c); if(n)fire(FX[(+n[2]+9)%10][0]); if(c==='KeyB')tap(e); if(c==='KeyH')$('hud').classList.toggle('idle');
       if(S.view==='crowd'){
-        if(c==='KeyQ'){ D.toggle(); return; } if(c==='KeyR')D.shout(); if(c==='KeyF')togPhone(); if(c==='KeyG')togFlag(); if(c==='KeyC')togCam();
-        if(D.on){ if(c==='ArrowLeft'||c==='KeyA')D.step('L'); if(c==='ArrowRight'||c==='KeyD')D.step('R'); if(c==='Space')D.step('B'); if(c==='ArrowUp')D.cycle(-1); if(c==='ArrowDown')D.cycle(1); if(c==='Escape')D.stop(); return; }
-        if(c==='Space')P.jump(); if(c==='KeyE')togHands(); if(c==='KeyX')D.pit(); if(c==='KeyZ')nap(); if(c==='KeyV')D.setRide(); } }
+        if(c==='KeyT'){ togWheel(); return; }
+        if(P.wheel){ if(c==='Escape'){ P.exitWheel(); return; } if(c==='KeyR')D.shout(); }
+        else {
+          if(c==='KeyQ'){ D.toggle(); return; } if(c==='KeyR')D.shout(); if(c==='KeyF')togPhone(); if(c==='KeyG')togFlag(); if(c==='KeyC')togCam();
+          if(D.on){ if(c==='ArrowLeft'||c==='KeyA')D.step('L'); if(c==='ArrowRight'||c==='KeyD')D.step('R'); if(c==='Space')D.step('B'); if(c==='ArrowUp')D.cycle(-1); if(c==='ArrowDown')D.cycle(1); if(c==='Escape')D.stop(); return; }
+          if(c==='Space')P.jump(); if(c==='KeyE')togHands(); if(c==='KeyX')D.pit(); if(c==='KeyZ')nap(); if(c==='KeyV')D.setRide();
+        } } }
     P.key(c,true); });
   addEventListener('keyup',e=>{ foh.onKeyUp(e.code); P.key(e.code,false); });
   addEventListener('blur',()=>foh.releaseAll());
@@ -225,14 +235,14 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
     $('tab0').classList.toggle('on',src==='tab'); $('tab1').classList.toggle('on',src==='tab');
     $('builtin').hidden=!own;
   };
-  const evening=async p=>{ Z.cancel(); await prepVenue('field',p); await needPath(p); calmDown(); D.stop(); if(D.ride)D.setRide(); P.hands=P.phone=false; D.flag=P.flag=0; setVenue('field'); $('end').hidden=true; go(); E.start(); label(); };
+  const evening=async p=>{ Z.cancel(); P.exitWheel(); await prepVenue('field',p); await needPath(p); calmDown(); resetArc(); D.stop(); if(D.ride)D.setRide(); P.hands=P.phone=false; D.flag=P.flag=0; setVenue('field'); $('end').hidden=true; go(); E.start(); label(); };
   btn.onclick=()=>{ audio.unlock(); if(night){ if(!audio.isEvening){ preload(); return; } risky(); evening(); return; } risky(); audio.start('intro'); go(); label(); };
-  const toNight=()=>{ Z.cancel(); $('end').hidden=true; E.stop(); calmDown(); audio.start('intro'); label(); setView('crowd'); };
+  const toNight=()=>{ Z.cancel(); P.exitWheel(); $('end').hidden=true; E.stop(); calmDown(); resetArc(); audio.start('intro'); label(); setView('crowd'); };
   $('skip').onclick=()=>{ $('skip').hidden=true; const w=E.phase; if(w==='walk'){ $('whisper').classList.remove('on'); veil('Portti',()=>E.skip()); } else { E.skip(); say(w==='warm'?'Pääsetti alkaa hetken päästä.':'Aamu alkaa hetken päästä.'); } document.activeElement?.blur(); };
   const again=()=>{ audio.unlock(); veil('Koko ilta',async pv=>{ try{ await audio.loadEvening(p=>{ $('fade').textContent=`Ladataan iltaa ${Math.round(p*100)} %`; }); }catch(e){ console.error(e); say('Illan musiikki ei latautunut. Yritä uudelleen.'); return; } if(E.on)E.stop(); await evening(pv); }); };
   $('again').onclick=()=>{ $('gear').click(); if(E.on)toNight(); else again(); }; $('e-stay').onclick=()=>$('end').hidden=true; $('e-new').onclick=again; $('e-night').onclick=toNight;
   async function own(file){ if(!file||loadingOwn)return; rouse(); loadingOwn=true; audio.unlock(); if(night&&!inside)setNight(false); say('Luetaan biisiä ja etsitään tahtia…',600000);
-    vibe(false,true); try{ await audio.loadCustom(file,p=>say(`Etsitään tahtia… ${Math.round((typeof p==='number'?p:0)*100)} %`,600000)); E.stop(); calmDown(); $('end').hidden=true; if(!inside)go(); label(); say(`${audio.trackName||file.name}: ${Math.round(audio.state().bpm)} BPM.${audio.setTempo?' Jos tahti on väärin, naputa sitä '+(touch?'asetuksissa.':'B-näppäimellä.')+(audio.soft?' Yleisön menon voi nostaa asetuksista.':''):''}`,7000); }
+    vibe(false,true); try{ await audio.loadCustom(file,p=>say(`Etsitään tahtia… ${Math.round((typeof p==='number'?p:0)*100)} %`,600000)); E.stop(); calmDown(); resetArc(); $('end').hidden=true; if(!inside)go(); label(); say(`${audio.trackName||file.name}: ${Math.round(audio.state().bpm)} BPM.${audio.setTempo?' Jos tahti on väärin, naputa sitä '+(touch?'asetuksissa.':'B-näppäimellä.')+(audio.soft?' Yleisön menon voi nostaa asetuksista.':''):''}`,7000); }
     catch(e){ console.error(e); say(e.message||'Tiedostoa ei voitu lukea. Kokeile MP3- tai WAV-tiedostoa.',7000); } loadingOwn=false; $('file0').value=$('file1').value=''; }
   $('file0').onchange=$('file1').onchange=e=>own(e.target.files[0]); $('file0').onclick=$('file1').onclick=()=>audio.unlock();
   addEventListener('dragover',e=>e.preventDefault()); addEventListener('drop',e=>{ e.preventDefault(); own(e.dataTransfer.files[0]); });
@@ -248,8 +258,8 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
   function tap(e){ const n=e?.timeStamp||performance.now(); if(taps.length&&n-taps[taps.length-1]>2200)taps=[]; taps.push(n); if(taps.length>12)taps.shift(); const k=taps.length; if(k<4){ say(`Naputa biisin tahtia vielä ${4-k} kertaa`); return; }
     let sx=0,sy=0,sxy=0,sxx=0; taps.forEach((t,i)=>{ const y=t-taps[0]; sx+=i; sy+=y; sxy+=i*y; sxx+=i*i; }); retime({ bpm:60000/((k*sxy-sx*sy)/(k*sxx-sx*sx)), beatNow:true }); }
   $('t-half').onclick=()=>retime({factor:.5}); $('t-dbl').onclick=()=>retime({factor:2}); $('t-tap').onpointerdown=e=>{ e.preventDefault(); tap(e); }; $('t-tap').onclick=e=>{ if(e.detail===0)tap(e); };
-  async function mic(){ rouse(); audio.unlock(); try{ await audio.listen(); if(night&&!inside)setNight(false); E.stop(); calmDown(); $('end').hidden=true; if(!inside)go(); label(); wasLocked=false; say('Kuunnellaan. Laita musiikki soimaan kaiuttimista, tahti löytyy muutamassa sekunnissa.',60000); } catch(e){ console.error(e); say(e.message||'Mikrofoni ei ole käytettävissä.',9000); } }
-  async function tab(){ rouse(); audio.unlock(); try{ await audio.listenTab({ liveSfx:true, lookAhead:lookAheadPref }); if(night&&!inside)setNight(false); E.stop(); calmDown(); $('end').hidden=true; if(!inside)go(); label(); wasLocked=false; if(audio.lookAheadFallback)say(audio.lookAheadFallback,9000); else if(audio.lookAheadActive)say('Droppi osuu -puskuri (2,4 s) päällä! Laita musiikki soimaan välilehdeltä.',9000); else say('Välilehden ääni yhdistetty! Laita musiikki soimaan, tahti löytyy muutamassa sekunnissa.',9000); } catch(e){ console.error(e); say(e.message||'Välilehden ääntä ei saatu käyttöön.',9000); } }
+  async function mic(){ rouse(); audio.unlock(); try{ await audio.listen(); if(night&&!inside)setNight(false); E.stop(); calmDown(); resetArc(); $('end').hidden=true; if(!inside)go(); label(); wasLocked=false; say('Kuunnellaan. Laita musiikki soimaan kaiuttimista, tahti löytyy muutamassa sekunnissa.',60000); } catch(e){ console.error(e); say(e.message||'Mikrofoni ei ole käytettävissä.',9000); } }
+  async function tab(){ rouse(); audio.unlock(); try{ await audio.listenTab({ liveSfx:true, lookAhead:lookAheadPref }); if(night&&!inside)setNight(false); E.stop(); calmDown(); resetArc(); $('end').hidden=true; if(!inside)go(); label(); wasLocked=false; if(audio.lookAheadFallback)say(audio.lookAheadFallback,9000); else if(audio.lookAheadActive)say('Droppi osuu -puskuri (2,4 s) päällä! Laita musiikki soimaan välilehdeltä.',9000); else say('Välilehden ääni yhdistetty! Laita musiikki soimaan, tahti löytyy muutamassa sekunnissa.',9000); } catch(e){ console.error(e); say(e.message||'Välilehden ääntä ei saatu käyttöön.',9000); } }
   $('mic0').onclick=$('mic1').onclick=mic;
   $('tab0').onclick=$('tab1').onclick=tab;
   $('builtin').onclick=()=>chooseTrack(audio.trackId);
@@ -272,11 +282,14 @@ const fail=e=>{ console.error(e); $('enter').textContent='Ei käynnisty'; $('ent
       if(Z.on&&Z.phase!=='fall')mood=.05+.9*Z.p; mood=Math.max(.05,Math.min(1,mood)); $('fill').style.transform=`scaleX(${mood.toFixed(3)})`; }
     S.mood=mood; if(inside)audio.crowd({energy:S.energy,mood,level:1-.94*S.leave});
     if(hitT>0&&(hitT-=dt)<=0)$('hit').textContent=''; if(bannerT>0&&(bannerT-=dt)<=0)$('banner').classList.remove('on'); if(helpT>0&&(helpT-=dt)<=0)$('help').style.opacity=0;
-    $('a-hands').classList.toggle('on',P.hands); if(S.newBeat&&!$('set').hidden)$('bpm').textContent=`Tahti nyt: ${Math.round(st.bpm)} BPM`; $('a-phone').classList.toggle('on',P.phone); $('a-flag').classList.toggle('on',P.flag>0); $('a-ride').classList.toggle('on',P.ride); $('cam').hidden=S.view!=='crowd'||P.dancing; $('cam').setAttribute('aria-pressed',P.third);
+    $('a-hands').classList.toggle('on',P.hands); if(S.newBeat&&!$('set').hidden)$('bpm').textContent=`Tahti nyt: ${Math.round(st.bpm)} BPM`; $('a-phone').classList.toggle('on',P.phone); $('a-flag').classList.toggle('on',P.flag>0); $('a-ride').classList.toggle('on',P.ride); $('cam').hidden=S.view!=='crowd'||P.dancing||P.wheel; $('cam').setAttribute('aria-pressed',P.third);
+    $('a-wheel').hidden=!(P.nearWheel||P.wheel); $('a-wheel').classList.toggle('on',P.wheel);
+    if(P.wheel!==wasWheel){ wasWheel=P.wheel; $('a-wheel').innerHTML=(P.wheel?'Poistu':'Pyörään')+'<kbd>T</kbd>'; for(const id of wheelLockIds)$(id).disabled=P.wheel; }
     if(st.live&&st.locked!==wasLocked){ wasLocked=st.locked; if(wasLocked)say(`Tahti löytyi: ${Math.round(st.bpm)} BPM`); }
-    if(inside){ D.update(dt); Z.crowd(dt); } P.update(dt); show.update(dt); 
+    if(inside){ D.update(dt); Z.crowd(dt); } P.update(dt); show.update(dt);
+    if(inside&&!E.on)audio.setFar?.(!S.hall&&!audio.live&&S.view==='crowd'?Math.max(P.wheelAlt*.28,Math.max(0,(P.z-148)/45)*.16):0);
     if(P.hands&&S.view==='crowd')S.hands=Math.min(1,S.hands+.25);
-    camera.updateMatrixWorld(); syncUniforms(ctx); avatar.set(D.pose); avatar.update(dt); stage.update(dt); if(path){ if(S.evening)path.update(dt); else path.group.visible=false; } if(!S.hall)drones.update(dt,renderer.domElement.height); const wetOn=rain.on; if(S.hall)rain.on=false; rain.update(dt,inside?audio:null); rain.on=wetOn; S.droneShow=drones.active&&!S.hall; world.update(dt); fx.update(dt); post.render();
+    camera.updateMatrixWorld(); syncUniforms(ctx); avatar.set(D.pose); avatar.update(dt); stage.update(dt); if(path){ if(S.evening)path.update(dt); else path.group.visible=false; } if(!S.hall)drones.update(dt,renderer.domElement.height); const wetOn=rain.on; if(S.hall)rain.on=false; rain.update(dt,inside?audio:null); rain.on=wetOn; S.droneShow=drones.active&&!S.hall; world.update(dt); fx.update(dt); post.update(dt); post.render();
   }
   function frame(now){ const raw=(now-last)/1000; if(raw>.25)setTimeout(()=>requestAnimationFrame(frame),40); else requestAnimationFrame(frame); last=now; if(document.hidden||hold){ gov.pause(.8); return; } // very slow machine: leave time for clicks
     if(bootT>=0&&raw<1.5&&(bootT+=raw)>7)alive(); gov.frame(raw); const dt=Math.min(.05,Math.max(.001,raw)); step(dt);

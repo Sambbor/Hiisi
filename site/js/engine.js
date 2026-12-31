@@ -77,5 +77,38 @@ export function createPost(THREE, ctx) {
     let acc=dn[dn.length-1];
     for(let i=dn.length-2;i>=0;i--){ up.uniforms.t.value=acc.texture; up.uniforms.base.value=dn[i].texture; up.uniforms.px.value.set(1/acc.width,1/acc.height); pass(up,ups[i]); acc=ups[i]; }
     final.uniforms.t.value=rt.texture; final.uniforms.b.value=acc.texture; pass(final,null); }
-  return { setSize, render, final, warmables:[down, up, final].map(m => new THREE.Mesh(quad.geometry, m)) };
+  const { expo, bl } = final.uniforms;
+  const unit = x => Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0;
+  let dazzle = 0, bright = false, afterglow = 0;
+  function update(dt) {
+    dt = Number.isFinite(dt) ? Math.min(.1, Math.max(0, dt || 0)) : 0;
+    const S = ctx.S, f = S.flash;
+    const flash = f ? unit(.2126*f.r + .7152*f.g + .0722*f.b) : 0;
+    const field = S.sleep != null || S.section === 'hush' ? 0 : (1-unit(S.blackout))*(1-unit(S.walk));
+    const music = unit(S.energy)*(1-.9*unit(S.break)) + .35*unit(S.build) + .1*unit(S.kick);
+    const burst = Math.max(unit(S.fire), unit(S.strobe), flash, unit(S.awake));
+    // Retain short flashes through the pupil's response delay.
+    afterglow = Math.max(burst, afterglow*Math.exp(-dt/.42));
+    const lum = field * unit(music + afterglow);
+    const dusk = unit(S.dusk/.3), dawn = unit(S.dawn/.2);
+    let target = 1.10 - .35*lum;
+    target += (.92-.1*lum-target)*dusk;
+    target += (.82-target)*dawn;
+
+    // Pupil latency on a bright edge, then faster contraction than dilation.
+    let eye = Number.isFinite(expo.value) ? expo.value : .8;
+    if (S.calm) {
+      target = Math.min(.96, Math.max(.78, target));
+      eye = Math.min(.96, Math.max(.78, eye));
+      dazzle = 0;
+    } else if (!bright && lum > .78 && eye > .95 && !dawn && !dusk) dazzle = .14;
+    bright = lum > .78 || (bright && lum > .5);
+    const hold = Math.min(dt, dazzle);
+    dazzle -= hold;
+    const tau = target > eye ? 3.4 : S.calm ? 2.4 : .65;
+    expo.value = eye + (target-eye)*(1-Math.exp(-(dt-hold)/tau));
+    const lift = unit((eye-.95)/.12)*unit((lum-.55)/.3)*(1-dawn)*(1-dusk);
+    bl.value = S.calm ? .115 : .115 + .03*lift;
+  }
+  return { setSize, render, update, get expo(){ return expo.value; }, final, warmables:[down, up, final].map(m => new THREE.Mesh(quad.geometry, m)) };
 }

@@ -117,6 +117,17 @@ export function fohDesk(THREE, un, y, z) {
   m.frustumCulled = false; m.matrixAutoUpdate = false; return m;
 }
 
+// Back of the field: food court tents [x, z, index] (half size 3.6 x 3, |x| < 9 stays open from the gate to the field) and the ferris wheel
+const TENTS = (() => { const o = [], mv = { 6:[-14.6,175.5], 7:[14.4,175.5], 8:[22.8,169.5] }; for (let i = 0; i < 12; i++) { const x = -66 + i*9.4; if (x > 26 && x < 64) continue; o.push(mv[i] ? [...mv[i], i] : [x, 157 + (i%3)*4.5, i]); } return o; })();
+const WHEEL = { cx:44, cy:26.5, cz:176, r:22, count:20, boardX:44, boardZ:169.5 };
+// Footprints [x0, x1, z0, z1] with room for the shoulders: tents, wheel platform, the feet of its four legs
+const BLOCKS = [...TENTS.map(([x, z]) => [x-4, x+4, z-3.4, z+3.4]), [35.4,52.6,170.5,181.5], ...[33,52.6].flatMap(x => [[x,x+2.4,170.3,172.1],[x,x+2.4,179.9,181.8]])];
+// Pushes a walker { x, z } out of the back-area footprints, through the nearest side
+export function collideBack(P) {
+  if (P.z < 150) return P;
+  for (let i = 0; i < BLOCKS.length; i++) { const b = BLOCKS[i]; if (P.x <= b[0] || P.x >= b[1] || P.z <= b[2] || P.z >= b[3]) continue; const l = P.x-b[0], r = b[1]-P.x, n = P.z-b[2], s = b[3]-P.z, m = Math.min(l, r, n, s); if (m === n) P.z = b[2]; else if (m === s) P.z = b[3]; else if (m === l) P.x = b[0]; else P.x = b[1]; }
+  return P; }
+
 // towers, FOH, tents, string lights, ferris wheel
 export function structures(THREE, U, own, un, tier) {
   const group = new THREE.Group(), g = new Geo(), l = new Led(), R = rng(77), ST = [K.STEEL, 1, .1, 0], BK = [K.BLACK, 1, .3, 0], CL = (t, w = 0) => [K.WARM, t, R(), w];
@@ -133,26 +144,38 @@ export function structures(THREE, U, own, un, tier) {
     group.add(fohDesk(THREE, un, 5.7, z)); }
   // food court at the back: peaked tents, warm counters, bulbs between masts
   const tent = (x, z, w, d, h, warm) => { const e = 2.7, c = [[-w,e,-d],[w,e,-d],[w,e,d],[-w,e,d]].map(q => [x+q[0],q[1],z+q[2]]), top = [x,h,z]; for (let i = 0; i < 4; i++) { const a = c[i], b = c[(i+1)%4], m = V.mix(a, b, .5); g.triO(a, b, top, CL(.9, warm*.10), [m[0]-x,.4,m[2]-z]); g.quad(a, b, [b[0],b[1]-.45,b[2]], [a[0],a[1]-.45,a[2]], CL(1, warm*.28)); g.rod([a[0],0,a[2]], a, .05, ST); } g.box([x,.55,z-d+.4],[w*.92,.55,.3],CL(.35,.03)); g.box([x,1.65,z+d*.6],[w*.95,1.1,.04],CL(.5,warm*.55)); l.line([c[0],c[1]],{type:6,w:.06,s0:R()*9}); l.line([c[1],c[2],c[3],c[0]],{type:6,w:.05,s0:R()*9,gain:.8}); };
-  for (let i = 0; i < 12; i++) { const x = -66 + i*9.4; if (x > 26 && x < 64) continue; const mv = { 6:[-14.6,175.5], 7:[14.4,175.5], 8:[22.8,169.5] }[i]; /* |x| < 9 stays open from the gate to the field */ tent(mv ? mv[0] : x, mv ? mv[1] : 157 + (i%3)*4.5, 3.6, 3, 5.2 + (i%2)*.9, .8 + R()*.5); } for (let i = 0; i < 4; i++) { tent(-80, 62 + i*17, 3, 3.6, 5, .7 + R()*.4); tent(80, 62 + i*17, 3, 3.6, 5, .7 + R()*.4); }
+  for (const [x, z, i] of TENTS) tent(x, z, 3.6, 3, 5.2 + (i%2)*.9, .8 + R()*.5); for (let i = 0; i < 4; i++) { tent(-80, 62 + i*17, 3, 3.6, 5, .7 + R()*.4); tent(80, 62 + i*17, 3, 3.6, 5, .7 + R()*.4); }
   const masts = []; for (let i = 0; i < 9; i++) if (i !== 6) for (const z of [152.5, 168]) masts.push([-68 + i*11.5, 6.6, z]); for (const m of masts) g.rod([m[0],0,m[2]], m, .06, ST);
   const cat = (a, b, sag) => { const p = []; for (let i = 0; i <= 8; i++) { const t = i/8, q = V.mix(a, b, t); q[1] -= sag*4*t*(1-t); p.push(q); } l.line(p, { type:6, w:.075, s0:R()*9 }); }; for (let i = 0; i < 14; i++) { cat(masts[i], masts[i+2], 1.3); if (i%2 === 0) { cat(masts[i], masts[i+1], 1.6); cat(masts[i+1], masts[i+2], 1.8); } }
   // perimeter fence along the sides
   for (const s of [-1,1]) for (let i = 0; i < 40; i++) g.box([77*s, .95, 8+i*3.6],[.03,.95,1.75],[K.STEEL,.5,.2,0],0,0,'td');
   // ferris wheel supports
-  const C = [44, 26.5, 176], rr = 22; for (const dz of [-3,3]) for (const dx of [-10,10]) { g.truss([C[0]+dx,0,C[2]+dz*1.6],[C[0],C[1],C[2]+dz*.8],.8,1.8,[K.STEEL,1.3,.1,0],.05); l.line([[C[0]+dx,0,C[2]+dz*1.6+Math.sign(dz)*.6],[C[0],C[1],C[2]+dz*.8+Math.sign(dz)*.6]],{type:8,w:.09,mix:dz > 0 ? 1 : 0,seed:.5}); }
+  const C = [WHEEL.cx, WHEEL.cy, WHEEL.cz], rr = WHEEL.r; for (const dz of [-3,3]) for (const dx of [-10,10]) { g.truss([C[0]+dx,0,C[2]+dz*1.6],[C[0],C[1],C[2]+dz*.8],.8,1.8,[K.STEEL,1.3,.1,0],.05); l.line([[C[0]+dx,0,C[2]+dz*1.6+Math.sign(dz)*.6],[C[0],C[1],C[2]+dz*.8+Math.sign(dz)*.6]],{type:8,w:.09,mix:dz > 0 ? 1 : 0,seed:.5}); }
   g.box([C[0],1,C[2]],[8,1,5],BK);
+  // boarding gate: two lantern posts, bulbs between them and a warm doorway in the platform
+  { const x = WHEEL.boardX, z = 170.5; for (const s of [-1,1]) { const px = x+s*2.8; g.rod([px,0,z],[px,3.05,z],.07,ST,6); g.box([px,.12,z],[.2,.12,.2],BK); g.box([px,3.3,z],[.17,.25,.17],CL(.7,1.5)); g.box([px,3.6,z],[.24,.05,.24],BK); g.box([px,3.03,z],[.22,.03,.22],BK); }
+    const arch = k => Array.from({ length:9 }, (_, i) => { const t = i/4-1; return [x+t*2.8, 3.65+k*(1-t*t), z]; }); l.line(arch(-.35),{type:6,w:.13,s0:.3});
+    g.box([x,.95,170.97],[1.3,.95,.03],CL(.5,.24)); for (const s of [-1,1]) l.line([[x+s*1.4,.05,170.92],[x+s*1.4,1.98,170.92]],{type:6,w:.05,s0:.2}); }
   const add = (geo, m, par = group, o = 0) => { const q = new THREE.Mesh(geo, m); q.frustumCulled = false; q.renderOrder = o; par.add(q); return q; }, led = ledMaterial(THREE, U, own.u);
   add(g.build(THREE), mat); add(l.build(THREE), led, group, 4);
-  const wheel = new THREE.Group(); wheel.position.set(...C); group.add(wheel); const wg = new Geo(), wl = new Led(), n = 20;
+  const wheel = new THREE.Group(); wheel.position.set(...C); group.add(wheel); const wg = new Geo(), wl = new Led(), n = WHEEL.count;
   for (const z of [-1.1,1.1]) { const P = (r, a) => [Math.cos(a)*r, Math.sin(a)*r, z]; for (const r of [rr, rr*.86, rr*.42]) { const c = []; for (let i = 0; i < n*3; i++) { const a = i/(n*3)*Math.PI*2, b = (i+1)/(n*3)*Math.PI*2; wg.rod(P(r,a), P(r,b), .07, ST); c.push(P(r+.05,a)); } wl.line(c, { type:8, w:r === rr ? .16 : .1, mix:r === rr ? 0 : 1, seed:r/40, closed:true, gain:1.2 }); }
     for (let i = 0; i < n; i++) { const a = i/n*Math.PI*2; wg.rod(P(1,a), P(rr,a), .06, ST); wl.line([0,.25,.5,.75,1].map(t => P(1+t*(rr-1), a + .12*Math.sin(t*3.14)*(z > 0 ? 1 : -1))), { type:8, w:.09, mix:i%2, seed:(i%5)/5, gain:.95 }); const b = a + Math.PI/n; wl.line([P(rr*.86,a), P(rr,b), P(rr*.86,a+Math.PI*2/n)], { type:8, w:.06, mix:.5, seed:.8 }); } }
   wl.line(Array.from({ length:12 }, (_, i) => [Math.cos(i*.5236)*1.6, Math.sin(i*.5236)*1.6, 1.4]), { type:8, w:.2, closed:true, gain:1.3 });
   add(wg.build(THREE), mat, wheel); add(wl.build(THREE), led, wheel, 4);
-  // cabins stay upright: instanced, placed from the wheel angle in the shader
-  const cg = new Geo(); cg.box([0,-1.5,0],[.85,.55,.75],[0,1,0,0]); cg.box([0,-.28,0],[.95,.09,.85],[1,1,0,0]); for (const x of [-.8,.8]) cg.rod([x,-1,0],[x*.2,.0,0],.04,[0,1,0,0]); const c0 = cg.build(THREE), cab = new THREE.InstancedBufferGeometry(); for (const k of ['position','normal','aMat']) cab.setAttribute(k, c0.getAttribute(k)); cab.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(n).map((_, i) => i/n*Math.PI*2), 1)); cab.instanceCount = n; const uW = { value:0 };
-  add(cab, new THREE.ShaderMaterial({ uniforms:{ ...un, uW }, vertexShader: `attribute float iA; attribute vec4 aMat; uniform float uW; varying vec3 vP,vN; varying vec2 vM; void main(){ float a=iA+uW; vec3 p=position+vec3(cos(a)*${rr.toFixed(1)}+${C[0].toFixed(1)},sin(a)*${rr.toFixed(1)}+${C[1].toFixed(1)},${C[2].toFixed(1)}); vP=p; vN=normal; vM=vec2(aMat.x,iA); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-    fragmentShader: FIELD + FAR_AIR + `varying vec3 vP,vN; varying vec2 vM; void main(){ float k=step(.5,fract(vM.y*1.5915+.25)); vec3 c=fieldLight(vP,normalize(vN),normalize(uCam-vP),vec3(.5),.3)*.6+mix(uColA,uColB,k)*(.25+vM.x*.9)*(1.-.9*smoothstep(.1,.6,uDawn))+vec3(1.,.6,.25)*.10*(1.-smoothstep(.1,.6,uDawn)); if(AIRON||uWalk>.001) c=farAir(c,vP); gl_FragColor=vec4(c,1.); }` }));
-  return { group, update(dt) { wheel.rotation.z -= dt*.055; uW.value = wheel.rotation.z; } };
+  // cabins stay upright: instanced, placed from the wheel angle in the shader. aMat.y = 1 normal cabin, 2 the open gondola that replaces it while the player sits in it:
+  // no roof, everything well below the eye, hung SEAT_Z towards the stage so that rim, spokes and lights stay behind the rider
+  const cg = new Geo(); cg.box([0,-1.5,0],[.85,.55,.75],[0,1,0,0]); cg.box([0,-.28,0],[.95,.09,.85],[1,1,0,0]); for (const x of [-.8,.8]) cg.rod([x,-1,0],[x*.2,.0,0],.04,[0,1,0,0]);
+  { const M = [-1,2,0,0]; cg.box([0,-1.6,0],[.85,.05,.75],M); cg.box([0,-1.28,-.72],[.85,.30,.03],M); for (const x of [-.85,.85]) { cg.box([x,-1.28,0],[.03,.30,.75],M); cg.rod([x,-1,.7],[x*.5,-.02,.82],.03,M); } cg.box([0,-1.12,.5],[.8,.06,.25],M); cg.box([0,-.98,0.72],[.85,.18,.03],M); cg.rod([-.85,-.86,-.55],[.85,-.86,-.55],.028,M,8); }
+  const c0 = cg.build(THREE), cab = new THREE.InstancedBufferGeometry(); for (const k of ['position','normal','aMat']) cab.setAttribute(k, c0.getAttribute(k)); cab.setAttribute('iA', new THREE.InstancedBufferAttribute(new Float32Array(n).map((_, i) => i/n*Math.PI*2), 1)); cab.instanceCount = n; const uW = { value:0 }, uRide = { value:-1 }, SEAT_Z = -1.95;
+  add(cab, new THREE.ShaderMaterial({ uniforms:{ ...un, uW, uRide }, vertexShader: `attribute float iA; attribute vec4 aMat; uniform float uW,uRide; varying vec3 vP,vN; varying vec2 vM; void main(){ float mine=step(abs(floor(iA*${(n/(Math.PI*2)).toFixed(6)}+.5)-uRide),.5); vP=vN=vec3(0.); vM=vec2(0.); if(abs(aMat.y-1.-mine)>.5){ gl_Position=vec4(2.,2.,2.,1.); return; } float a=iA+uW; vec3 p=position+vec3(0.,0.,mine*${SEAT_Z.toFixed(2)})+vec3(cos(a)*${rr.toFixed(1)}+${C[0].toFixed(1)},sin(a)*${rr.toFixed(1)}+${C[1].toFixed(1)},${C[2].toFixed(1)}); vP=p; vN=normal; vM=vec2(aMat.x,iA); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
+    fragmentShader: FIELD + FAR_AIR + `varying vec3 vP,vN; varying vec2 vM; void main(){ float k=step(.5,fract(vM.y*1.5915+.25)); vec3 c=fieldLight(vP,normalize(vN),normalize(uCam-vP),vec3(.5),.3)*.6+mix(uColA,uColB,k)*max(.25+vM.x*.9,.02)*(1.-.9*smoothstep(.1,.6,uDawn))+vec3(1.,.6,.25)*.10*(1.-smoothstep(.1,.6,uDawn)); if(vM.x<-.5) c*=.16; if(AIRON||uWalk>.001) c=farAir(c,vP); gl_FragColor=vec4(c,1.); }` }));
+  const STEP = Math.PI*2/n, ride = { ...WHEEL, seatZ:SEAT_Z, // seatZ: the rider's gondola hangs this far from cz
+    get angle() { return wheel.rotation.z; },
+    cabinPos(idx, out) { const a = idx*STEP + wheel.rotation.z; out.x = C[0] + Math.cos(a)*rr; out.y = C[1] + Math.sin(a)*rr - .85; out.z = C[2]; return out; },
+    bottomCabin() { return ((Math.round((-Math.PI/2 - wheel.rotation.z)/STEP) % n) + n) % n; },
+    setRideCabin(idx) { uRide.value = idx; } };
+  return { group, wheel:ride, update(dt) { wheel.rotation.z -= dt*.055; uW.value = wheel.rotation.z; } };
 }
 
 // waving flags on poles above the crowd

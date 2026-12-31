@@ -403,7 +403,7 @@ export function createPath(THREE, ctx) {
     const lim = min(30, near4[4].d), on = max(S.walk, ss(172, 184, C.z))*(1-.85*ss(.3, .8, S.dawn)); for (let k = 0; k < 4; k++) { const n = near4[k], v = L[k]; if (n.i < 0) { v.w = 0; continue; } const l = lamps[n.i]; v.set(l[0], l[1], l[2], on*ss(lim, lim*.55, n.d)*(.92+.08*sin(S.time*8+n.i*2.1))); } }
   function update(dt) {
     own.upd(dt); flare *= exp(-dt*1.1); uFlare.value = flare*flare*(S.calm ? .5 : 1)*1.6; uDimG.value = own.u.uDim.value*(1+uFlare.value*1.3)*(1-.6*ss(.4, .9, S.dawn));
-    const C = cam.position, eye = C.y < 40, full = eye && C.z > 172, part = full || C.z > 105 || C.y > 12; group.visible = part; if (!part) { if (!(S.walk > 0)) for (const v of U.uLamps.value) v.w = 0; if (S.dawn > 0 !== dir < 0) people(0, false); return; }
+    const C = cam.position, eye = C.y < 52, full = eye && C.z > 172, part = full || C.z > 105 || C.y > 12; group.visible = part; if (!part) { if (!(S.walk > 0)) for (const v of U.uLamps.value) v.w = 0; if (S.dawn > 0 !== dir < 0) people(0, false); return; }
     cam.getWorldDirection(fwd); woods.visible = full || (eye && C.z > 105); const inside = C.z > 172;
     if (woods.visible) for (const c of chunks) { const d = hypot(c.x-C.x, c.z-C.z)-c.r; c.m.visible = d < (inside ? c.far : c.far > 80 ? 120 : 0); }
     const pv = eye; sticks.visible = pv; if (!pv) plain.m.visible = close.m.visible = false; if (pv) people(dt, true); lampUniforms(); }

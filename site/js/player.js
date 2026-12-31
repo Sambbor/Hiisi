@@ -1,8 +1,8 @@
 // First-person walking, looking, jumping, own arms, sound desk (FOH) view and drone camera.
-import { nearPath, pathAt } from './woods-lib.js'; import { WALK_M_PER_BEAT, JOG_M_PER_BEAT } from './dances.js';
+import { nearPath, pathAt } from './woods-lib.js'; import { WALK_M_PER_BEAT, JOG_M_PER_BEAT } from './dances.js'; import { collideBack } from './world-env.js';
 export function createPlayer(THREE, ctx, canvas, stickEl) {
   const { camera, S, U, scene } = ctx, keys = new Set();
-  const P = { yaw:0, pitch:.25, x:0, z:47, y:0, vy:0, hands:false, phone:false, third:false, thirdK:0, ride:false, dancing:false, pushX:0, pushZ:0, faceYaw:0, walking:false, walkPhase:0, flag:0, up:0, upT:false, moved:false, onJump:null, dragging:false };
+  const P = { yaw:0, pitch:.25, x:0, z:47, y:0, vy:0, hands:false, phone:false, third:false, thirdK:0, ride:false, dancing:false, pushX:0, pushZ:0, faceYaw:0, walking:false, walkPhase:0, flag:0, up:0, upT:false, moved:false, onJump:null, dragging:false, wheel:false, nearWheel:false, wheelAlt:0 };
   let bobK=0; const np={}, np2={};
   // FOH: the operator stands behind the lighting desk, input moves the target and the camera glides after it
   const FOH = { yaw:0, pitch:.12, yawMax:1.15, pitchMin:-.35, pitchMax:.95 }, foh = { yaw:0, pitch:.12, cy:0, cp:.12, idle:0, sky:0 };
@@ -19,7 +19,7 @@ export function createPlayer(THREE, ctx, canvas, stickEl) {
     if(e.pointerType==='mouse'){ P.dragging=true; lx=e.clientX; ly=e.clientY;
       if(S.view==='crowd'&&!P.dancing&&!document.pointerLockElement) try{ canvas.requestPointerLock?.()?.catch?.(()=>{}); }catch{} return; }
     canvas.setPointerCapture?.(e.pointerId);
-    if(S.view==='crowd' && !P.dancing && e.clientX<innerWidth*.45 && !stick){ stick={id:e.pointerId,x:e.clientX,y:e.clientY}; stickEl.hidden=false; stickEl.style.left=e.clientX+'px'; stickEl.style.top=e.clientY+'px'; }
+    if(S.view==='crowd' && !P.dancing && !P.wheel && e.clientX<innerWidth*.45 && !stick){ stick={id:e.pointerId,x:e.clientX,y:e.clientY}; stickEl.hidden=false; stickEl.style.left=e.clientX+'px'; stickEl.style.top=e.clientY+'px'; }
     else if(!look) look={id:e.pointerId,x:e.clientX,y:e.clientY}; });
   addEventListener('pointermove',e=>{
     if(e.pointerType==='mouse'){ if(S.view==='drone')return;
@@ -31,10 +31,42 @@ export function createPlayer(THREE, ctx, canvas, stickEl) {
   addEventListener('pointerup',end); addEventListener('pointercancel',end);
   addEventListener('blur',()=>keys.clear());
   P.key=(code,down)=>{ down?keys.add(code):keys.delete(code); };
-  P.shove=(x,z)=>{ vx+=x; vz+=z; shake=1.6; };
-  P.startDance=()=>{ wasThird=P.third; P.third=true; P.dancing=true; P.ride=false; camYaw=.5; camPitch=.10; keys.clear(); mvx=mvy=0; stick=null; stickEl.hidden=true; if(document.pointerLockElement)document.exitPointerLock(); };
+  P.shove=(x,z)=>{ if(P.wheel)return; vx+=x; vz+=z; shake=1.6; };
+  P.startDance=()=>{ P.exitWheel(); wasThird=P.third; P.third=true; P.dancing=true; P.ride=false; camYaw=.5; camPitch=.10; keys.clear(); mvx=mvy=0; stick=null; stickEl.hidden=true; if(document.pointerLockElement)document.exitPointerLock(); };
   P.stopDance=()=>{ P.dancing=false; P.third=wasThird; };
-  P.jump=()=>{ if(P.y<=.02&&!P.dancing&&!P.ride){ P.vy=2.55; P.onJump?.(); } };
+  P.jump=()=>{ if(P.y<=.02&&!P.dancing&&!P.ride&&!P.wheel){ P.vy=2.55; P.onJump?.(); } };
+
+  // --- ferris wheel. P.x, P.z wait at the exit spot during the ride; only the camera and S.player go up
+  const EXIT_BACK=2, EYE=.65, EASE=.6, seat={x:0,y:0,z:0}, from={x:0,y:0,z:0,yaw:0,pitch:0}; let w=null, cab=-1, board=1, openBack=false;
+  const leaveWheel=()=>{ P.wheel=false; P.wheelAlt=0; cab=-1; w?.setRideCabin(-1); };
+  P.setWheel=v=>{ if(P.wheel)P.exitWheel(); w=v||null; };
+  P.enterWheel=()=>{ if(!w||S.hall||S.view!=='crowd'||P.wheel||P.dancing)return false;
+    from.x=camera.position.x; from.y=camera.position.y; from.z=camera.position.z; from.yaw=P.yaw; from.pitch=P.pitch; board=0;
+    cab=w.bottomCabin(); w.setRideCabin(cab); P.wheel=true; P.nearWheel=false; P.wheelAlt=0; P.ride=P.third=P.hands=P.phone=false; P.flag=0; P.thirdK=0;
+    P.x=w.boardX; P.z=w.boardZ-EXIT_BACK; P.y=P.vy=0; vx=vz=0; mvx=mvy=0; stick=null; stickEl.hidden=true; shake=0; rideK=0; bobK=0; raise=0; P.walking=false; P.yaw=.35; P.pitch=-.05; return true; };
+  P.exitWheel=()=>{ if(!P.wheel)return false; leaveWheel(); P.x=w.boardX; P.z=w.boardZ-EXIT_BACK; P.y=P.vy=0; vx=vz=0; P.yaw=P.faceYaw=.25; P.pitch=.12; return true; };
+  P.toggleWheel=()=>P.wheel?P.exitWheel():P.nearWheel?P.enterWheel():false;
+  // the evening, a blackout or a change of venue may move the player during a ride: then the ride is over
+  function checkWheel(){ if(P.wheel){ if(P.x!==w.boardX||P.z!==w.boardZ-EXIT_BACK)leaveWheel(); else if(S.hall)P.exitWheel(); else w.setRideCabin(S.view==='crowd'?cab:-1); }
+    P.nearWheel=!!w&&!S.hall&&S.view==='crowd'&&!P.dancing&&!P.ride&&!P.wheel&&Math.hypot(P.x-w.boardX,P.z-w.boardZ)<11.5; if(!P.wheel||S.view!=='crowd')P.wheelAlt=0; }
+  function rideWheel(dt){ // sets the camera; the arrows and dragging look around, walking keys do nothing
+    P.third=P.ride=P.hands=P.phone=false; P.flag=0; P.thirdK=0; P.walking=false; P.faceYaw=P.yaw; P.y=P.vy=0;
+    if(keys.has('ArrowLeft'))P.yaw+=dt*1.7; if(keys.has('ArrowRight'))P.yaw-=dt*1.7; if(keys.has('ArrowUp'))P.pitch=Math.min(1.35,P.pitch+dt*1.1); if(keys.has('ArrowDown'))P.pitch=Math.max(-1.1,P.pitch-dt*1.1);
+    w.cabinPos(cab,seat); board=Math.min(1,board+dt/EASE); const e=board*board*(3-2*board), sw=Math.sin(S.time*.9)*.012, k=S.calm?0:S.kick*S.energy*.005, lowY=w.cy-w.r-.85;
+    P.wheelAlt=e*Math.max(0,Math.min(1,(seat.y-lowY)/(2*w.r)));
+    const x=seat.x+sw, y=seat.y+EYE-k, z=seat.z+(w.seatZ||0); let dy=from.yaw-P.yaw; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+    camera.position.set(from.x+(x-from.x)*e,from.y+(y-from.y)*e+Math.sin(board*Math.PI)*.5,from.z+(z-from.z)*e); // a small arc over the platform edge
+    camera.rotation.set(P.pitch+(from.pitch-P.pitch)*(1-e)+k*.35,P.yaw+dy*(1-e),sw*e);
+    S.third=0; S.player.x=camera.position.x; S.player.y=camera.position.y; S.player.z=camera.position.z; }
+  // field limits. The evening adds the forest path; the back of the field opens once the player has come in through the gate
+  function confine(){ const back=!S.hall&&!P.walkArea; if(!P.walkArea||P.z>184)openBack=false; else if(S.walk<.2)openBack=true;
+    if(P.walkArea&&openBack){ collideBack(P); // fence and gate stones stand at z = 184, the way out narrows to the path
+      if(P.z>182.4){ const g=2.4+(184-P.z)*.5; if(Math.abs(P.x)>g+.6)P.z=182.4; else P.x=Math.max(-g,Math.min(g,P.x)); }
+      P.x=Math.max(-72,Math.min(72,P.x)); P.z=Math.max(9.5,P.z); }
+    else if(P.walkArea&&P.z>145){ // forest path, gate and avenue
+      if(P.z>184){ nearPath(P.x,P.z,np); const lim=2.4; if(np.d>lim){ const k=lim/np.d; P.x=np.x+(P.x-np.x)*k; P.z=np.z+(P.z-np.z)*k; } if(np.s<1.5){ const a=pathAt(1.5,0,np2); P.x+=(a.x-P.x)*.3; P.z+=(a.z-P.z)*.3; } }
+      else if(P.z>150){ const w=2.4+Math.min(1,(184-P.z)/7)*5.8; if(Math.abs(P.x)>w){ if(P.z<151.5&&Math.abs(P.x)>w+.6){ P.z=150; P.x=Math.max(-72,Math.min(72,P.x)); } else P.x=Math.sign(P.x)*w; } } else P.x=Math.max(-72,Math.min(72,P.x)); }
+    else { if(back)collideBack(P); const mx=S.hall?62:72; P.x=Math.max(-mx,Math.min(mx,P.x)); P.z=Math.max(9.5,Math.min(back?186:P.walkArea?150:145,P.z)); } }
 
   // --- own arms, lit by the stage
   const arms=new THREE.Group(); camera.add(arms); scene.add(camera);
@@ -76,17 +108,16 @@ export function createPlayer(THREE, ctx, canvas, stickEl) {
 
   P.update=(dt)=>{
     const portrait=camera.aspect<.8; let fov=portrait?92:72;
-    if(S.view==='crowd'){
+    checkWheel();
+    if(P.wheel&&S.view==='crowd'){ rideWheel(dt); fov+=S.calm?0:S.kick*S.energy*.3; }
+    else if(S.view==='crowd'){
       let f=0,s=0; if(!P.dancing){ if(keys.has('KeyW')||keys.has('ArrowUp'))f++; if(keys.has('KeyS')||keys.has('ArrowDown'))f--; if(keys.has('KeyD'))s++; if(keys.has('KeyA'))s--;
         if(keys.has('ArrowLeft'))P.yaw+=dt*1.7; if(keys.has('ArrowRight'))P.yaw-=dt*1.7; f-=mvy; s+=mvx; }
       if(P.walkArea&&P.z>186&&f>.3&&Math.abs(s)<.45&&!S.dawn){ const n=nearPath(P.x,P.z,np), q=pathAt(n.s+5,0,np2); let e=Math.atan2(P.x-q.x,P.z-q.z)-P.yaw; e=Math.atan2(Math.sin(e),Math.cos(e)); if(Math.abs(e)<1.3)P.yaw+=e*Math.min(1,dt*.9); } // the path gently leads the way
       const l=Math.hypot(f,s), sp=(P.ride?1.3:keys.has('ShiftLeft')?5.5:3)/Math.max(1,l), sn=Math.sin(P.yaw), cs=Math.cos(P.yaw), wx=(-sn*f+cs*s)*sp, wz=(-cs*f-sn*s)*sp;
       P.x+=(wx+vx+P.pushX)*dt; P.z+=(wz+vz+P.pushZ)*dt; const fr=Math.exp(-dt*4); vx*=fr; vz*=fr; P.walking=l>.1; if(l>.1){ P.moved=true; { const v=Math.hypot(wx,wz); P.walkPhase+=dt*v/(v<2.2?WALK_M_PER_BEAT:JOG_M_PER_BEAT); } }
       const wantFace=P.third&&l>.1?Math.atan2(-wx,-wz):P.yaw; let df=wantFace-P.faceYaw; df=Math.atan2(Math.sin(df),Math.cos(df)); P.faceYaw+=df*Math.min(1,dt*9);
-      if(P.walkArea&&P.z>145){ // forest path, gate and avenue (evening mode)
-        if(P.z>184){ nearPath(P.x,P.z,np); const lim=2.4; if(np.d>lim){ const k=lim/np.d; P.x=np.x+(P.x-np.x)*k; P.z=np.z+(P.z-np.z)*k; } if(np.s<1.5){ const a=pathAt(1.5,0,np2); P.x+=(a.x-P.x)*.3; P.z+=(a.z-P.z)*.3; } }
-        else if(P.z>150){ const w=2.4+Math.min(1,(184-P.z)/7)*5.8; if(Math.abs(P.x)>w){ if(P.z<151.5&&Math.abs(P.x)>w+.6){ P.z=150; P.x=Math.max(-72,Math.min(72,P.x)); } else P.x=Math.sign(P.x)*w; } } else P.x=Math.max(-72,Math.min(72,P.x)); }
-      else { P.x=Math.max(-72,Math.min(72,P.x)); P.z=Math.max(9.5,Math.min(P.walkArea?150:145,P.z)); }
+      confine();
       if(Math.abs(P.x)<6.4&&P.z>64&&P.z<76){ const ex=6.4-Math.abs(P.x), a=P.z-64, c=76-P.z; if(ex<a&&ex<c)P.x+=P.x<0?-ex:ex; else P.z=a<c?64:76; } // sound desk tower
       P.vy-=13.2*dt; P.y+=P.vy*dt; if(P.y<0){P.y=0;P.vy=0;}
       still=l>.1||P.pitch!==lastPitch||P.y>0?0:still+dt; if(S.droneShow&&still>1.2&&P.pitch<.70&&!P.third)P.pitch+=(.71-P.pitch)*Math.min(1,dt*.9); lastPitch=P.pitch; // glance up at the drones when standing still
